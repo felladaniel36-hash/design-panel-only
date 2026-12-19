@@ -1,0 +1,12 @@
+{
+  "Angular": "888d7a2068af75e6",
+  "EJS + TypeScript": "b9857344512a4c11",
+  "Express + EJS": "192afcc0949e0b03",
+  "Flask (Jinja)": "526314c0acd32675",
+  "HTML + CSS + JavaScript": "3bf0a71c3e4e647e",
+  "Laravel (Blade)": "d3487dfc86921fa9",
+  "Pug + JavaScript": "dbb0fd6a4dbed015",
+  "React + TypeScript": "4bb782880ea4b5c8",
+  "Svelte": "dd16171cfd9b3ba0",
+  "Vue + Sass (SCSS)": "0d981aa1645063e2"
+}

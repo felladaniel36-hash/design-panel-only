@@ -1,0 +1,98 @@
+{
+  "_about": "Single source of truth for the Interactions tab. QML renders the editor from it, prototype_actions.py validates saved data against it, and the exported-HTML runtime reads its 'momentary' list. To add an action: add it under 'actions', add any new fields under 'fields', then add one handler in prototype_actions.py (RUNTIME -> handlers).",
+
+  "triggers": [
+    {"id": "click",         "name": "Click / tap"},
+    {"id": "double-click",  "name": "Double-click"},
+    {"id": "pointer-enter", "name": "Mouse enters"},
+    {"id": "pointer-leave", "name": "Mouse leaves"},
+    {"id": "pointer-down",  "name": "Mouse / touch down"},
+    {"id": "pointer-up",    "name": "Mouse / touch up"},
+    {"id": "drag",          "name": "Drag"},
+    {"id": "hover",         "name": "While hovering", "momentary": true},
+    {"id": "press",         "name": "While pressing", "momentary": true},
+    {"id": "key",           "name": "Key or gamepad button", "fields": ["key"]},
+    {"id": "delay",         "name": "After a delay",         "fields": ["delay"]},
+    {"id": "video-time",    "name": "Video reaches a time",  "fields": ["videoUrl", "videoTime"]},
+    {"id": "video-end",     "name": "Video ends",            "fields": ["videoUrl"]}
+  ],
+
+  "actions": [
+    {"id": "page",   "group": "Go somewhere", "name": "Go to a page",
+     "target": "page", "transition": true},
+    {"id": "anchor", "group": "Go somewhere", "name": "Jump to an item on this page",
+     "target": "item", "targetLabel": "Item to jump to", "allowSelf": true, "transition": true},
+    {"id": "back",   "group": "Go somewhere", "name": "Go back",
+     "transition": true},
+    {"id": "link",   "group": "Go somewhere", "name": "Open an external link",
+     "fields": ["url", "linkTarget"]},
+
+    {"id": "overlay-open",  "group": "Show or hide", "name": "Open an overlay",
+     "target": "item", "targetLabel": "Overlay frame", "transition": true, "momentary": true,
+     "hint": "Tip: give the overlay frame the 'Modal or drawer' profile on the Handoff tab."},
+    {"id": "overlay-swap",  "group": "Show or hide", "name": "Swap the open overlay for another",
+     "target": "item", "targetLabel": "Overlay frame", "transition": true},
+    {"id": "overlay-close", "group": "Show or hide", "name": "Close the overlay",
+     "transition": true},
+    {"id": "change",        "group": "Show or hide", "name": "Swap this item for another item or frame",
+     "target": "item", "targetLabel": "Show this item instead", "transition": true, "momentary": true},
+
+    {"id": "state",    "group": "Change something", "name": "Set a component state",
+     "target": "item", "targetLabel": "Item to change", "allowSelf": true, "fields": ["nextState"]},
+    {"id": "toast",    "group": "Change something", "name": "Show a toast / banner",
+     "target": "item", "targetLabel": "Toast item",
+     "hint": "Tip: give the toast item the 'Toast / banner' profile on the Handoff tab."},
+    {"id": "variable", "group": "Change something", "name": "Set a variable",
+     "fields": ["variable", "operation", "value"]}
+  ],
+
+  "condition": {
+    "label": "Only run if a variable has a certain value",
+    "fields": ["conditionKey", "conditionValue", "elsePageId"]
+  },
+
+  "animation": {
+    "fields": ["transition", "direction", "duration"],
+    "directional": ["move-in", "move-out", "push", "slide-in", "slide-out"]
+  },
+
+  "fields": {
+    "key":       {"type": "text", "label": "Key or gamepad button", "hint": "Enter, Ctrl+K, or Gamepad:0", "required": true},
+    "delay":     {"type": "number", "label": "Wait before running (ms)", "base": 500, "min": 0, "max": 600000},
+    "videoUrl":  {"type": "text", "format": "url", "label": "Video file URL", "hint": "Direct http(s) link to a video file", "required": true},
+    "videoTime": {"type": "decimal", "label": "Run at video time (seconds)", "base": 0, "min": 0, "max": 86400},
+
+    "targetPageId": {"type": "page", "label": "Page"},
+    "targetId":     {"type": "item", "label": "Item"},
+
+    "url":        {"type": "text", "format": "url", "label": "Link address", "hint": "https://example.com", "required": true},
+    "linkTarget": {"type": "choice", "label": "Open in", "base": "new",
+                   "options": [{"id": "new", "name": "A new tab"}, {"id": "same", "name": "The same tab"}]},
+
+    "variable":  {"type": "text", "label": "Variable name", "required": true},
+    "operation": {"type": "choice", "label": "What to do", "base": "set",
+                  "options": [{"id": "set", "name": "Set to the value"}, {"id": "add", "name": "Add the number"}]},
+    "value":     {"type": "text", "label": "Value or number"},
+
+    "nextState": {"type": "choice", "label": "New state", "base": "default",
+                  "options": [{"id": "default", "name": "Default (enabled)"}, {"id": "disabled", "name": "Disabled"},
+                              {"id": "error", "name": "Error"}, {"id": "success", "name": "Success"}, {"id": "loading", "name": "Loading"}]},
+
+    "conditionKey":   {"type": "text", "label": "Variable name", "required": true},
+    "conditionValue": {"type": "text", "label": "Equals"},
+    "elsePageId":     {"type": "page", "label": "Otherwise", "emptyLabel": "Do nothing"},
+
+    "transition": {"type": "choice", "label": "Animation", "base": "instant",
+                   "options": [{"id": "instant", "name": "None (instant)"}, {"id": "dissolve", "name": "Dissolve"},
+                               {"id": "smart", "name": "Smart Animate"}, {"id": "move-in", "name": "Move in"},
+                               {"id": "move-out", "name": "Move out"}, {"id": "push", "name": "Push"},
+                               {"id": "slide-in", "name": "Slide in"}, {"id": "slide-out", "name": "Slide out"},
+                               {"id": "scale", "name": "Scale"}]},
+    "direction":  {"type": "choice", "label": "Direction", "base": "left",
+                   "options": [{"id": "left", "name": "Left"}, {"id": "right", "name": "Right"},
+                               {"id": "up", "name": "Up"}, {"id": "down", "name": "Down"}],
+                   "showIf": {"key": "transition", "in": ["move-in", "move-out", "push", "slide-in", "slide-out"]}},
+    "duration":   {"type": "number", "label": "Duration (ms)", "base": 300, "min": 0, "max": 10000,
+                   "showIf": {"key": "transition", "notIn": ["instant"]}}
+  }
+}
