@@ -41,21 +41,3 @@ class StackApproval(QObject):
             'warnings': [str(w) for w in result['warnings']],
             'plan': plan,
         })
-
-    @Slot(str, result=str)
-    def catalog(self):
-        """Display metadata for the dialog list (name, initials, colour, ...)."""
-        from pathlib import Path
-        source = Path(__file__).with_name('catalog.js').read_text(encoding='utf-8')
-        marker = source.index('var entries')
-        start = source.index('[', marker)
-        depth = 0
-        for i in range(start, len(source)):
-            char = source[i]
-            if char == '[':
-                depth += 1
-            elif char == ']':
-                depth -= 1
-                if depth == 0:
-                    return source[start:i + 1]
-        raise RuntimeError('catalog.js entries array not terminated')

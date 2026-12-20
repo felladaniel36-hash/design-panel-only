@@ -410,7 +410,7 @@ def write_folder(folder, title, design, project_dir=None):
                               'file': f'{component}{extension}'})
         first_id = pages[0]['id']
         app_template = {'react': APP_REACT, 'vue': APP_VUE, 'svelte': APP_SVELTE}[plan['family']]
-        app_ext = extension if plan['family'] == 'react' else extension
+        app_ext = extension
         entry = _entry_file(plan['family'], app_ext)
         put(f'src/App{app_ext}',
             app_template.replace('{PAGE_IMPORTS}', '\n'.join(imports))

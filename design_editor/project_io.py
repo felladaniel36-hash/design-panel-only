@@ -125,7 +125,10 @@ def normalize_vector_points(node, width, height):
         for entry in data if isinstance(data, list) else []:
             if not isinstance(entry, (list, tuple)) or len(entry) != 4:
                 raise ProjectIOError(f'Node {uid}: malformed points entry {entry!r}')
-            rows.append([float(v) for v in entry])
+            try:
+                rows.append([float(v) for v in entry])
+            except (TypeError, ValueError):
+                raise ProjectIOError(f'Node {uid}: non-numeric points entry {entry!r}')
         if rows and _unnormalized((p[0], p[1]) for p in rows):
             rows = [[p[0] / gw, p[1] / gh, p[2] / gw, p[3] / gh] for p in rows]
         node['points'] = json.dumps(rows)
@@ -149,12 +152,15 @@ def normalize_vector_points(node, width, height):
             def scale(pair):
                 pair['x'] = float(pair.get('x', 0)) / gw
                 pair['y'] = float(pair.get('y', 0)) / gh
-            for point in data['nodes']:
-                point['x'] = float(point.get('x', 0)) / gw
-                point['y'] = float(point.get('y', 0)) / gh
-                for handle in ('incoming', 'outgoing'):
-                    if isinstance(point.get(handle), dict):
-                        scale(point[handle])
+            try:
+                for point in data['nodes']:
+                    point['x'] = float(point.get('x', 0)) / gw
+                    point['y'] = float(point.get('y', 0)) / gh
+                    for handle in ('incoming', 'outgoing'):
+                        if isinstance(point.get(handle), dict):
+                            scale(point[handle])
+            except (TypeError, ValueError):
+                raise ProjectIOError(f'Node {uid}: non-numeric vector handle')
         node['vector'] = json.dumps(data)
     return node
 
@@ -230,12 +236,13 @@ def _fill_missing_defaults(node):
     return node
 
 
-def canonicalize_node(node, page_w=0, page_h=0, shape_w=0, shape_h=0):
+def canonicalize_node(node, page_w=0, page_h=0, shape_w=0, shape_h=0, legacy=False):
     """One node record in canonical form.
 
     ``page_w``/``page_h`` normalize legacy pixel boxes to ``[0, 1]``;
     ``shape_w``/``shape_h`` are the per-shape bounds used to normalize path
-    vertices (see :func:`normalize_vector_points`).
+    vertices (see :func:`normalize_vector_points`). ``legacy=True`` enables
+    pixel-to-unit vector normalization for the v1-to-v2 migration only.
     """
     if not isinstance(node, dict):
         raise ProjectIOError('Node record is not an object')
@@ -245,11 +252,12 @@ def canonicalize_node(node, page_w=0, page_h=0, shape_w=0, shape_h=0):
         out.pop(str_key, None)
     _fill_missing_defaults(out)
     out['behaviour'] = _canonical_behaviour(out['behaviour'], out.get('uid', '?'))
-    normalize_vector_points(out, shape_w, shape_h)
+    if legacy:
+        normalize_vector_points(out, shape_w, shape_h)
     return out
 
 
-def _canonical_pages(pages, page_w, page_h):
+def _canonical_pages(pages, page_w, page_h, legacy=False):
     out_pages = []
     for i, page in enumerate(pages):
         if not isinstance(page, dict):
@@ -257,14 +265,19 @@ def _canonical_pages(pages, page_w, page_h):
         nodes = page.get('nodes')
         if not isinstance(nodes, list):
             raise ProjectIOError(f'Page {page.get("id", i + 1)}: nodes must be a list')
-        w = float(page.get('width') or page_w)
-        h = float(page.get('height') or page_h)
+        try:
+            w = float(page.get('width') or page_w)
+            h = float(page.get('height') or page_h)
+        except (TypeError, ValueError, OverflowError):
+            raise ProjectIOError(f'Page {page.get("id", i + 1)}: width and height must be numbers')
+        if not (math.isfinite(w) and math.isfinite(h)):
+            raise ProjectIOError(f'Page {page.get("id", i + 1)}: width and height must be finite')
         out_pages.append({
             'id': str(page.get('id') or f'page-{i + 1}'),
             'name': str(page.get('name') or f'Page {i + 1}'),
             'height': page.get('height') or 0,
             'width': page.get('width') or 0,
-            'nodes': [canonicalize_node(node, w, h, *_shape_span(node, w, h))
+            'nodes': [canonicalize_node(node, w, h, *_shape_span(node, w, h), legacy=legacy)
                       for node in nodes],
         })
     return out_pages
@@ -309,7 +322,7 @@ def canonicalize_envelope(doc):
     for key in ('serial', 'pageSerial'):
         try:
             doc[key] = int(float(doc.get(key) or 0))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise ProjectIOError(f'Invalid {key} value: {doc.get(key)!r}')
     if not doc.get('pageSerial'):
         doc['pageSerial'] = max([int(i.split('-')[-1]) for i in ids if i.split('-')[-1].isdigit()] or [1])
@@ -341,7 +354,7 @@ def _migrate_v1_to_v2(doc):
         'activePageId': doc.get('activePageId') or '',
         'serial': doc.get('serial') or 0,
         'pageSerial': doc.get('pageSerial') or 0,
-        'pages': _canonical_pages(pages, page_w, page_h),
+        'pages': _canonical_pages(pages, page_w, page_h, legacy=True),
         'assets': _canonical_assets(doc.get('assets')),
     }
     return canonicalize_envelope(envelope)
