@@ -1,7 +1,5 @@
 """Deterministic content-addressed ids and hashes."""
 
-import pytest
-
 from design_editor import content_hash
 from design_editor import design_ir
 from design_editor import stack_registry as sr

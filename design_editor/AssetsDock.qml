@@ -47,8 +47,9 @@ ColumnLayout {
             width:results.cellWidth;height:results.cellHeight
             property string geometry:assetBackend?assetBackend.geometry(modelData):""
             property bool requested:false
+            property bool failed:false
             readonly property bool inViewport:symbolTile.y+symbolTile.height>results.contentY&&symbolTile.y<results.contentY+results.height
-            onModelDataChanged:{geometry=assetBackend?assetBackend.geometry(modelData):"";requested=false}
+            onModelDataChanged:{geometry=assetBackend?assetBackend.geometry(modelData):"";requested=false;symbolTile.failed=false}
             Connections {target:dock;function onPreviewGenerationChanged(){symbolTile.requested=false}}
             Rectangle {
                 anchors.fill:parent;anchors.margins:3;radius:8
@@ -68,13 +69,13 @@ ColumnLayout {
             HoverHandler {id:tileHover;cursorShape:symbolTile.geometry?Qt.OpenHandCursor:Qt.ArrowCursor}
             ToolTip.visible:tileHover.hovered
             ToolTip.delay:500
-            ToolTip.text:symbolTile.modelData.replace(/_/g," ")
+            ToolTip.text:symbolTile.modelData.replace(/_/g," ") + (symbolTile.failed ? " — unavailable" : "")
             Timer {
                 interval:110
                 running:dock.active&&dock.networkEnabled&&symbolTile.visible&&symbolTile.inViewport&&!symbolTile.geometry&&!symbolTile.requested
                 onTriggered:{symbolTile.requested=true;assetBackend.previewSymbol(symbolTile.modelData)}
             }
-            Connections {target:assetBackend;function onSymbolPreview(name,geo){if(dock.active&&name===symbolTile.modelData)symbolTile.geometry=geo}}
+            Connections {target:assetBackend;function onSymbolPreview(name,geo){if(dock.active&&name===symbolTile.modelData){symbolTile.geometry=geo;symbolTile.failed=!geo}}}
             DragHandler {
                 id:grab;enabled:!!symbolTile.geometry;target:null
                 onActiveChanged:if(active)ghost.Drag.active=true;else if(ghost.Drag.active){ghost.Drag.drop();ghost.Drag.active=false}

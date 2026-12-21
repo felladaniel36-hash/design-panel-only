@@ -263,9 +263,25 @@ def express_app(title, page_rows, script_ext='.js', engine='ejs'):
             "app.listen(process.env.PORT || 3000);\n")
 
 
+def express_package_json(name, engine='ejs'):
+    """npm manifest so the bundled Express entry runs after one install."""
+    pkg = {
+        'name': name,
+        'version': '1.0.0',
+        'private': True,
+        'scripts': {'start': 'node app.js'},
+        'dependencies': {'express': '^4.21.2', engine: '^3.1.10' if engine == 'ejs' else '^3.0.3'},
+    }
+    return json.dumps(pkg, indent=2) + '\n'
+
+
 def flask_app(title, page_rows, script_ext='.js'):
+    def view_name(slug):
+        name = slug.replace('-', '_')
+        # Python identifiers may not start with a digit; page slugs may.
+        return f'page_{name}' if name[0].isdigit() else name
     routes = '\n\n'.join(
-        f"@app.route('/{row['slug']}')\ndef {row['slug'].replace('-', '_')}():\n"
+        f"@app.route('/{row['slug']}')\ndef {view_name(row['slug'])}():\n"
         f"    return render_template('pages/{row['slug']}.jinja2')"
         for row in page_rows)
     first = page_rows[0]['slug'] if page_rows else ''

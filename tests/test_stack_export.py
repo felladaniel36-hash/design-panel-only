@@ -4,11 +4,11 @@ import json
 import os
 import shutil
 import subprocess
-from pathlib import Path
 
 import pytest
 
 from design_editor import stack_export
+from design_editor import stack_registry as sr
 
 from helpers import design
 
@@ -146,3 +146,80 @@ def test_mobile_export_uses_390px_viewport(tmp_path):
     stack_export.write_folder(tmp_path, 'Mobile', d)
     manifest = json.loads((tmp_path / 'mobile' / 'design-manifest.json').read_text())
     assert '390' in json.dumps(manifest)
+
+
+def test_express_stacks_ship_package_json(tmp_path):
+    root, _ = _export(tmp_path, 'Express + EJS')
+    pkg = json.loads((root / 'package.json').read_text(encoding='utf-8'))
+    assert 'express' in pkg['dependencies']
+    assert 'ejs' in pkg['dependencies']
+    assert pkg['scripts']['start'] == 'node app.js'
+    assert pkg['private'] is True
+
+    root, _ = _export(tmp_path, 'Pug + JavaScript')
+    pkg = json.loads((root / 'package.json').read_text(encoding='utf-8'))
+    assert 'pug' in pkg['dependencies']
+
+
+def test_flask_export_ships_requirements(tmp_path):
+    root, _ = _export(tmp_path, 'Flask + Jinja + CSS + JavaScript')
+    req = root / 'requirements.txt'
+    assert req.is_file()
+    assert 'flask' in req.read_text(encoding='utf-8')
+
+
+def test_readme_has_runnable_commands(tmp_path):
+    root, _ = _export(tmp_path, 'Express + EJS')
+    readme = (root / 'README.md').read_text(encoding='utf-8')
+    assert 'npm install' in readme
+    assert 'npm start' in readme
+
+    root, _ = _export(tmp_path, 'Flask + Jinja + CSS + JavaScript')
+    readme = (root / 'README.md').read_text(encoding='utf-8')
+    assert 'pip install -r requirements.txt' in readme
+    assert 'python app.py' in readme
+
+    root, _ = _export(tmp_path, 'Laravel + Blade + CSS + JavaScript')
+    readme = (root / 'README.md').read_text(encoding='utf-8')
+    assert 'routes/web.php' in readme
+
+
+def test_html_family_has_no_server_manifests(tmp_path):
+    root, _ = _export(tmp_path, 'HTML + CSS + JavaScript')
+    assert not list(root.rglob('package.json'))
+    assert not list(root.rglob('requirements.txt'))
+    readme = (root / 'README.md').read_text(encoding='utf-8')
+    assert 'Open `index.html`' in readme
+
+
+def test_flask_jinja_selection_exports_template_family(tmp_path):
+    root, _ = _export(tmp_path, 'Flask + Jinja + CSS + JavaScript')
+    app = root / 'app.py'
+    assert app.is_file()
+    compile(app.read_text(encoding='utf-8'), 'app.py', 'exec')
+    assert list(root.glob('templates/pages/*.jinja2'))
+
+
+def test_laravel_blade_selection_exports_template_family(tmp_path):
+    root, _ = _export(tmp_path, 'Laravel + Blade + CSS + JavaScript')
+    routes = root / 'routes/web.php'
+    assert routes.is_file()
+    assert 'Route::get(' in routes.read_text(encoding='utf-8')
+    assert list(root.glob('resources/views/pages/*.blade.php'))
+    assert (root / 'resources/views/layouts/base.blade.php').is_file()
+
+
+def test_flask_and_laravel_are_mapped():
+    assert sr.is_mapped('flask')
+    assert sr.is_mapped('laravel')
+    assert sr.catalog_token('Flask') == 'flask'
+    assert sr.catalog_token('Laravel') == 'laravel'
+
+
+def test_server_notes_are_deterministic():
+    first = sr.resolve_stack('EJS + Fastify')['warnings']
+    second = sr.resolve_stack('EJS + Fastify')['warnings']
+    assert first == second
+    assert any('fastify' in w for w in first)
+    assert not any('ship' in w
+                   for w in sr.resolve_stack('EJS + Express')['warnings'])

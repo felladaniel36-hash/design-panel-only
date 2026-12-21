@@ -14,8 +14,10 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install pyflakes
-      - name: pyflakes (design_editor)
-        run: python -m pyflakes design_editor
+      - name: pyflakes (design_editor, tests, scripts)
+        run: python -m pyflakes design_editor tests scripts
+      - name: start.sh syntax
+        run: bash -n start.sh
 
   test:
     strategy:

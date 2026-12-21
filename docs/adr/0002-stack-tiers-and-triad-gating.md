@@ -42,4 +42,5 @@ a project that did not match what they chose.
   `design-manifest.json`.
 - Adding a stack means adding a registry row and a catalog entry. The parity
   gate fails until both exist.
-- Known debt: the `express` server branch in `resolve` is currently a no-op.
+- Server selections that differ from the emitted server entry (or that ship
+  no server entry) are surfaced as sorted, deterministic notes.

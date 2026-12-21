@@ -90,7 +90,7 @@ FRAMEWORKS = {
 }
 
 # Server runtimes that can host the template layers.
-SERVERS = {'express', 'fastify', 'nestjs', 'hono', 'koa', 'elysia'}
+SERVERS = {'express', 'fastify', 'nestjs', 'hono', 'koa', 'elysia', 'flask', 'laravel'}
 
 # Language layer: picks the script file extension for the emitted scripts.
 LANGUAGES = {'javascript', 'typescript'}
@@ -129,6 +129,7 @@ CATALOG_ALIASES = {
     'sveltekit': 'sveltekit', 'remix': 'remix',
     'express': 'express', 'fastify': 'fastify', 'nestjs': 'nestjs',
     'hono': 'hono', 'koa': 'koa', 'elysia': 'elysia',
+    'flask': 'flask', 'laravel': 'laravel',
 }
 
 
@@ -353,10 +354,23 @@ def resolve(stack):
     if family in ('vue', 'svelte') and css_row['style'] != 'utilities':
         css_row['style'] = 'scoped'   # single-file component styles
 
-    # --- Server pairing for the template layers.
+    # --- Server pairing for the template layers. ``server`` is the runtime the
+    # emitted server entry actually targets (per syntax: express/flask/laravel)
+    # and is published in design-manifest.json's stackPlan. A separately
+    # selected server is recorded in the selection but not generated yet, so
+    # surface the mismatch instead of silently claiming it.
     server = row['server'] if structure in ('ejs', 'pug', 'jinja', 'blade') else ''
-    if server == 'express' and not (chosen & SERVERS) and 'express' not in chosen:
-        server = 'express'  # sensible default so the templates ship runnable
+    extra_servers = sorted(s for s in chosen & SERVERS if s != server)
+    if extra_servers:
+        listed = ', '.join(f"'{s}'" for s in extra_servers)
+        if server:
+            notes.append(
+                f"Server {listed} selected, but {structure} exports ship a "
+                f"'{server}' entry; {listed} recorded in the manifest only.")
+        else:
+            notes.append(
+                f"Server {listed} selected, but this stack ships no server "
+                f"entry; {listed} recorded in the manifest only.")
 
     # --- Event & navigation emission rules.
     if family in ('react', 'vue', 'svelte'):

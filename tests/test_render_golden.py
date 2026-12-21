@@ -10,8 +10,6 @@ import hashlib
 import json
 from pathlib import Path
 
-import pytest
-
 from design_editor import export_design
 
 FIXTURES = Path(__file__).parent / 'fixtures'

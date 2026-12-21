@@ -70,7 +70,7 @@ class _RequestScope:
 
 
 class _SymbolRequest:
-    """A shared preview/fetch request; an explicit fetch survives dock hiding."""
+    """A shared preview request; failures are cached per generation so a tile does not retry until previews reset."""
 
     def __init__(self, lifecycle, generation, previews):
         self.lifecycle, self.generation = lifecycle, generation
@@ -181,7 +181,6 @@ def _release_pool(pool):
 
 
 class AssetController(QObject):
-    fetched = Signal(str, str)
     symbolPreview = Signal(str,str)
     fontReady = Signal(str, str)  # Google family, error (empty on success)
     fontVariantReady = Signal(str,int,bool,str)
@@ -228,10 +227,11 @@ class AssetController(QObject):
 
     @Slot()
     def resetSymbolPreviews(self):
-        """Invalidate preview-only dock work without canceling explicit fetches."""
+        """Invalidate preview-only dock work and forget failures so tiles retry."""
         if not self.preview_guard.current_generation():
             return
         self._symbol_preview_guard.start_generation()
+        self._symbol_failed.clear()
         for name, state in list(self._symbol_pending.items()):
             if not state.cancel_preview():
                 self._symbol_pending.pop(name, None)
@@ -344,41 +344,34 @@ class AssetController(QObject):
         return True
 
     @Slot(str)
-    def fetch(self,name):
-        self._fetch_symbol(name,False)
-
-    @Slot(str)
     def previewSymbol(self,name):
-        self._fetch_symbol(name,True)
+        self._fetch_symbol(name)
 
-    def _fetch_symbol(self,name,preview):
+    def _fetch_symbol(self,name):
         if not self.preview_guard.current_generation():
             return
         name=name.strip().lower().replace('-','_').replace(' ','_')
         try: url=symbol_url(name)
         except ValueError:
-            if not preview:self.fetched.emit('','Choose a Material Symbol name.')
             return
         if len(name)>90:
-            if not preview:self.fetched.emit('','Symbol name is too long.')
             return
         path=self.cache/(name+'.svgfrag')
 
         def emit(geo):
-            if preview:self.symbolPreview.emit(name,geo)
-            else:self.fetched.emit(json.dumps(dict(name=name,geometry=geo)), '')
+            self.symbolPreview.emit(name,geo)
         if path.is_file():
             try:emit(sanitize('<svg>'+read_cached_bytes_bounded(path,32000).decode('utf-8')+'</svg>'));return
             except (OSError,ValueError,SyntaxError,UnicodeError):pass
         if name in template_symbols():emit(template_symbols()[name]);return
 
-        if preview and name in self._symbol_failed:return
+        if name in self._symbol_failed:return
         state = self._symbol_pending.get(name)
         if state is not None and state.is_current():
-            state.add(preview)
+            state.add(True)
             return
         state = _SymbolRequest(self.preview_guard,self.preview_guard.current_generation(),self._symbol_preview_guard)
-        state.add(preview)
+        state.add(True)
         self._symbol_pending[name] = state
         scope = _RequestScope(self.preview_guard,state.generation,symbol=state)
 
@@ -397,11 +390,9 @@ class AssetController(QObject):
                     path.write_text(geo,encoding='utf-8')
                 except OSError:pass
             else:self._symbol_failed.add(name)
-            if True in consumers and geo:self.symbolPreview.emit(name,geo)
-            if False in consumers:
-                self.fetched.emit(json.dumps(dict(name=name,geometry=geo)) if geo else '',
-                                  '' if geo else f'Could not fetch {name}: {error}')
-        self._request(url,32000,lambda data,error: self._request(symbol_source_url(name),32000,receive,preview,scope) if error else receive(data,error),preview,scope)
+            if True in consumers:
+                self.symbolPreview.emit(name, geo)   # geo '' = fetch failed; tiles show it as unavailable
+        self._request(url,32000,lambda data,error: self._request(symbol_source_url(name),32000,receive,True,scope) if error else receive(data,error),True,scope)
 
     @Slot(str,int,bool)
     def fetchFont(self,family,weight,italic):

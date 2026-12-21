@@ -27,7 +27,9 @@ README.md                        tier, mode, warnings, missing roles, page list
 
 Component families (React/Vue/Svelte) write `src/pages/`, `src/styles/`,
 `src/runtime/` and `src/App.*`. Template families (EJS/Pug/Jinja/Blade) write
-`views/` or `templates/` plus `public/`. Both are described in `README.md`.
+`views/` or `templates/` plus `public/`. Express stacks add `package.json`,
+Flask stacks add `requirements.txt`, and `README.md` carries the exact run
+command per server. Both are described in `README.md`.
 
 1. **Stable ids.** `content_hash.hash_tree` gives each node a SHA-256 content
    hash (16 hex) over canonical geometry, role, text, style, vector and

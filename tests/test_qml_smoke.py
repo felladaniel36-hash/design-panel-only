@@ -10,7 +10,6 @@ here too, so a bare ``pytest`` works).
 
 from PySide6.QtCore import Q_ARG, QMetaObject
 import os
-import sys
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 

@@ -11,6 +11,16 @@ WINDOWS
 3. If Python dependencies are missing, run "Install Dependencies.bat" first,
    then run "Start Design.bat" again.
 
+LINUX AND MACOS
+1. Python 3.10+ and a graphical desktop are required.
+2. Install dependencies once:
+       python3 -m pip install -r requirements.txt
+3. Launch:
+       chmod +x start.sh      (first time only)
+       ./start.sh
+   or directly:
+       python3 -m design_editor path/to/project.json
+
 COMMAND LINE
 Python 3.10+ and a graphical desktop are required.
     python -m design_editor                     (new project)
@@ -19,7 +29,8 @@ Python 3.10+ and a graphical desktop are required.
 CHOOSING A STACK
 The setup dialog resolves your selection. Create project stays disabled until you
 give the project a name and the selection is approved:
-- Full export: every role is present (structure, style, runtime).
+- Full export: every role is present (structure, style, runtime) and every
+  token is mapped.
 - Baseline export: a role is missing, or Static / No-JS is on, or a token is
   not mapped. A warning explains which.
 - Handoff only: no code files are written. Use the developer handoff report.
@@ -33,6 +44,8 @@ Its README.md lists the tier, mode and any warnings. design-manifest.json
 describes the design for developers and AI agents.
 
 NOTES
-Google fonts and uncached icons require an internet connection.
+Google fonts and uncached icons require an internet connection; a failed font
+apply appears in the status line, an unavailable symbol says so on its tile,
+and cached assets keep working.
 Architecture decisions are in docs/adr/. Run the tests with:
     QT_QPA_PLATFORM=offscreen python -m pytest tests/

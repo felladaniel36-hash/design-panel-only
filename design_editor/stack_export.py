@@ -62,6 +62,7 @@ from .stack_templates import (
     blade_layout,
     blade_page,
     express_app,
+    express_package_json,
     flask_app,
     laravel_routes,
 )
@@ -82,6 +83,17 @@ def readme_text(title, design, plan, page_rows, assets=None):
     page_list = '\n'.join(f'- `{row["path"]}` — {row["name"]}' for row in page_rows)
     notes = ''.join('- note: ' + str(n) + '\n' for n in plan['notes'])
     asset_note = ('- `assets/index.json` — asset bundle: %d entries (embedded SVGs and referenced files) under `assets/`.\n' % len(assets)) if assets else ''
+    manifest_note = ''
+    if plan['navigation'] == 'routes':
+        if plan['server'] == 'express':
+            manifest_note = '- `package.json` — npm dependencies and `npm start` script.\n'
+        elif plan['server'] == 'flask':
+            manifest_note = '- `requirements.txt` — Python dependencies for `app.py`.\n'
+    run_commands = {
+        'express': "Run `npm install`, then `npm start`; open the routes listed in `app.js`.",
+        'flask': "Run `pip install -r requirements.txt`, then `python app.py`; open the routes listed there.",
+        'laravel': "Copy `resources/views/` and `routes/web.php` into a Laravel app and open its routes.",
+    }
     layout_hint = {
         'files': "Open `index.html` or any file under `pages/` in a browser. Each page is a\n"
                  "standalone document: page-to-page actions navigate between the files, variables\n"
@@ -96,6 +108,8 @@ def readme_text(title, design, plan, page_rows, assets=None):
                   "in it; page-to-page actions navigate between the routes, variables travel\n"
                   "through sessionStorage, and anchors arrive through the URL hash.",
     }[plan['navigation']]
+    if plan['navigation'] == 'routes':
+        layout_hint = run_commands.get(plan['server'], layout_hint)
     style_note = {
         'classes': 'External stylesheets with percentage/`--sx` layout math.',
         'scoped': 'Page styles scoped under a wrapper class per component.',
@@ -135,7 +149,7 @@ Resolved through the stack capability matrix:
   normalized boxes, grid column spans, aspect ratios, permanent vector path
   geometry, design tokens, interactions, behaviour and handoff settings.
 - `design.json` — the exact project data saved by the editor.
-{asset_note}- `README.md` — this file.
+{manifest_note}{asset_note}- `README.md` — this file.
 
 Per page:
 {page_list}
@@ -339,12 +353,15 @@ def write_folder(folder, title, design, project_dir=None):
             put('views/partials/head.ejs', ejs_head().replace('</head>', shared_font_links + '\n</head>'))
             put('views/partials/foot.ejs', "<script src=\"<%= script %>\"></script>\n</body>\n</html>\n")
             put('app.js', express_app(title, page_rows, script_ext))
+            put('package.json', express_package_json(slugify(title, 'project'), 'ejs'))
         elif plan['syntax'] == 'pug':
             put('views/layout.pug', pug_layout().replace('  body\n', ''.join('    | ' + link + '\n' for link in dict.fromkeys(link for links in font_links.values() for link in links)) + '  body\n'))
             put('app.js', express_app(title, page_rows, script_ext, engine='pug'))
+            put('package.json', express_package_json(slugify(title, 'project'), 'pug'))
         elif plan['syntax'] == 'jinja':
             put('templates/base.jinja2', jinja_layout().replace('</head>', shared_font_links + '\n</head>'))
             put('app.py', flask_app(title, page_rows, script_ext))
+            put('requirements.txt', 'flask>=3.0,<4\n')
         else:
             put('resources/views/layouts/base.blade.php', blade_layout().replace('</head>', shared_font_links + '\n</head>'))
             put('routes/web.php', laravel_routes(page_rows))

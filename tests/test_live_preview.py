@@ -3,8 +3,6 @@
 import json
 import time
 
-import pytest
-
 from design_editor import export_design
 from design_editor import live_preview
 

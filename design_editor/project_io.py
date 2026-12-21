@@ -177,7 +177,7 @@ def _canonical_blob(node, dict_key, str_key):
         raise ProjectIOError(f"Node {node.get('uid', '?')}: {exc}") from exc
 
 
-def _canonical_behaviour(blob, uid):
+def _canonical_behaviour(blob):
     """Fill sticky defaults (edge + inset) and coerce the inset to an int."""
     record = dict(blob)
     if record.get('position') == 'sticky':
@@ -251,7 +251,7 @@ def canonicalize_node(node, page_w=0, page_h=0, shape_w=0, shape_h=0, legacy=Fal
         out[dict_key] = _canonical_blob(out, dict_key, str_key)
         out.pop(str_key, None)
     _fill_missing_defaults(out)
-    out['behaviour'] = _canonical_behaviour(out['behaviour'], out.get('uid', '?'))
+    out['behaviour'] = _canonical_behaviour(out['behaviour'])
     if legacy:
         normalize_vector_points(out, shape_w, shape_h)
     return out
@@ -459,14 +459,14 @@ def validate(doc, base=None):
     try:
         plan = stack_registry.resolve(project['stack'])
     except Exception as exc:
-        raise ProjectIOError(f'Stack validation failed: {exc}')
+        raise ProjectIOError(f'Stack validation failed: {exc}') from exc
     try:
         design_ir.build_ir(project['name'], {
             'mobile': project['mode'] == 'Mobile app', 'height': project['height'],
             'stack': project['stack'], 'placement': 'canvas', 'items': [], 'pages': pages,
         }, plan)
     except Exception as exc:
-        raise ProjectIOError(f'IR validation failed: {exc}')
+        raise ProjectIOError(f'IR validation failed: {exc}') from exc
 
     if doc.get('activePageId') not in set(page_ids):
         warnings.append(f"Active page {doc.get('activePageId')!r} no longer exists; showing the first page")

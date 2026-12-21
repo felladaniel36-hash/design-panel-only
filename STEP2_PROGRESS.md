@@ -99,7 +99,11 @@ between the JS and Python tables.
 
 ## Not yet done (P2)
 
-- Split `Panel.qml` / `export_design.py` / `stack_export.py`; ADRs.
-- `resolve`'s `server = 'express'` branch is a no-op; `_canonical_behaviour`
-  ignores `uid`; `render_single` docstring cites nonexistent tests.
+- Split `export_design.py` done (Step 9a); Panel.qml core accepted as debt per
+  docs/adr/0004 (chrome extraction deferred pending a QML interaction harness).
+- GoogleFontPicker sample fetches ignore errors (`!error` gates); explicit
+  applies already surface via the status line — backlog a picker-level message.
+- Cosmetic: _SymbolRequest still carries inert False-consumer branches from
+  the removed explicit-fetch API; clean up when asset_controller gains deeper
+  tests.
 

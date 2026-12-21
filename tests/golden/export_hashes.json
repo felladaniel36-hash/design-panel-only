@@ -1,11 +1,11 @@
 {
   "Angular": "888d7a2068af75e6",
-  "EJS + TypeScript": "b9857344512a4c11",
-  "Express + EJS": "192afcc0949e0b03",
-  "Flask (Jinja)": "526314c0acd32675",
+  "EJS + TypeScript": "b0d944aff1b852d1",
+  "Express + EJS": "470e770bfdf8fcc5",
+  "Flask + Jinja + CSS + JavaScript": "c714654bfe5e32f4",
   "HTML + CSS + JavaScript": "3bf0a71c3e4e647e",
-  "Laravel (Blade)": "d3487dfc86921fa9",
-  "Pug + JavaScript": "dbb0fd6a4dbed015",
+  "Laravel + Blade + CSS + JavaScript": "3b874d88657d6864",
+  "Pug + JavaScript": "ddeb4e1026d20b02",
   "React + TypeScript": "4bb782880ea4b5c8",
   "Svelte": "dd16171cfd9b3ba0",
   "Vue + Sass (SCSS)": "0d981aa1645063e2"
