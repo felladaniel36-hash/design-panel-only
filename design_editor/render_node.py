@@ -17,7 +17,7 @@ from . import prototype_actions as proto
 from . import wireframe_handoff as wire
 from .asset_format import svg_icon
 from .render_helpers import _content_id_attr, _template_svg, curved_text_svg, visual_transform
-from .vector_geometry import read_vector, is_polygon, polygon_css, svg_path
+from .vector_geometry import read_vector, is_polygon, polygon_css, svg_path, polygon_points
 
 
 
@@ -92,10 +92,8 @@ def emit_node(state, obj, ancestors, parent_tag=""):
     sector = kind=='ellipse' and obj.get('ellipseMode') in ('Arc','Pie')
     if kind == 'ellipse' and not sector: style += ';border-radius:50%'
     caption_svg = ''
-    if kind in ('polygon','star'):
-        sides = max(3,min(24,int(number('sides',5))))
-        count = sides * (2 if kind == 'star' else 1)
-        points = ','.join(f'{50+r*math.sin(i*math.tau/count):.3f}% {50-r*math.cos(i*math.tau/count):.3f}%' for i in range(count) for r in [22.5 if kind == 'star' and i%2 else 50])
+    if kind == 'polygon':
+        points = ','.join(f'{x:.3f}% {y:.3f}%' for x, y in polygon_points(number('sides',5), obj.get('notches','')))
         if number('stroke'):
             svg_points = points.replace('%','')
             paint = 'none' if obj.get('fill') == 'None' else tint
@@ -106,7 +104,7 @@ def emit_node(state, obj, ancestors, parent_tag=""):
     elif any(number(k) for k in ('clipT','clipR','clipB','clipL')):
         style += ';clip-path:inset(' + ' '.join(f'{100*number(k):.5f}%' for k in ('clipT','clipR','clipB','clipL')) + ')'
     elif number('crop'): style += f';clip-path:inset({number("crop")}%)'
-    if number('stroke') and kind not in ('icon','path','curve','polygon','star'): style += f';border:{number("stroke")}px solid {color("outline", "#202637")}'
+    if number('stroke') and kind not in ('icon','path','polygon'): style += f';border:{number("stroke")}px solid {color("outline", "#202637")}'
     if number('shadow'): style += f';box-shadow:0 {number("shadow")}px {number("shadow")}px #0004'
     if kind == 'text':
         family = re.sub(r'[^a-zA-Z0-9 ,_-]', '', obj.get('family','sans-serif')) or 'sans-serif'
@@ -156,9 +154,6 @@ def emit_node(state, obj, ancestors, parent_tag=""):
         outline=color('outline','#000000') if number('stroke') else 'none'
         style+=';background:transparent;border:0;border-radius:0'
         caption=f'<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" style="width:100%;height:100%;overflow:visible"><path d="{path}" fill="{paint}" stroke="{outline}" stroke-width="{number("stroke")}" vector-effect="non-scaling-stroke"/></svg>'
-    if kind == 'curve':
-        c = min(100,max(0,number('curve',50)))
-        caption = f'<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M0 100 C{c} 0 {100-c} 0 100 100 Z" fill="none" stroke="{color("outline", "#000000")}" stroke-width="{number("stroke")}" /></svg>'
     tag = 'section' if kind == 'section' else 'div'
     uid = obj.get('uid')
     if obj.get('hidden') or (state.exact and obj.get('canvasHidden')) or (uid and uid in ancestors):

@@ -35,12 +35,6 @@ class CanvasController(QObject):
         return json.dumps(self.tool.order(data['nodes'], data['ids'], action))
 
     @Slot(str, result=str)
-    def knife(self, payload):
-        from .knife_tool import cut
-        data = json.loads(payload)
-        return json.dumps(cut(**data))
-
-    @Slot(str, str, result=str)
     def segments(self, scene, gesture):
         from .segment_tool import SegmentScene
         if getattr(self, '_segment_source', None) != scene:

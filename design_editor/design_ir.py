@@ -15,7 +15,7 @@ Only the standard library is used.
 """
 import re
 
-from .vector_geometry import read_vector, is_polygon, polygon_css, svg_path
+from .vector_geometry import read_vector, is_polygon, polygon_css, svg_path, read_notches
 from . import prototype_actions as proto
 from . import element_behaviour as behaviour
 from . import wireframe_handoff as wire
@@ -148,23 +148,7 @@ def item_geometry(node):
     unedited box.
     """
     kind = node.get('kind', '')
-    plain_curve = False
-    if kind == 'Curve':
-        try:
-            plain_curve = not read_vector(node).get('nodes')
-        except (ValueError, TypeError, KeyError):
-            pass
-    if plain_curve:
-        try:
-            c = min(100, max(0, float(node.get('curve', 50))))
-        except (ValueError, TypeError):
-            c = 50
-        return {'type': 'vector', 'closed': True, 'isPolygon': False,
-                'points': [{'x': 0, 'y': 1, 'in': None, 'out': {'x': c / 100, 'y': 0}},
-                           {'x': 1, 'y': 1, 'in': {'x': (100-c) / 100, 'y': 0}, 'out': None}],
-                'viewBox': '0 0 100 100',
-                'd': f'M0 100 C{c:g} 0 {100-c:g} 0 100 100 Z', 'clipPath': ''}
-    if kind in ('Path', 'Curve') or (node.get('points') and kind not in ('Polygon', 'Star')):
+    if kind == 'Path' or (node.get('points') and kind != 'Polygon'):
         try:
             vector = read_vector(node)
         except (ValueError, TypeError, KeyError):
@@ -183,8 +167,13 @@ def item_geometry(node):
             'd': svg_path(vector),
             'clipPath': polygon_css(vector) if is_polygon(vector) else '',
         }
-    if kind in ('Polygon', 'Star'):
-        return {'type': 'polygon', 'sides': max(3, min(24, int(float(node.get('sides', 5) or 5))))}
+    if kind == 'Polygon':
+        geometry = {'type': 'polygon',
+                    'sides': max(3, min(24, int(float(node.get('sides', 5) or 5))))}
+        fractions = read_notches(node.get('notches', ''))
+        if any(t > 0 for t in fractions):
+            geometry['notches'] = fractions
+        return geometry
     if kind == 'Ellipse':
         return {'type': 'ellipse', 'mode': node.get('ellipseMode', 'Standard')}
     return {'type': 'rect', 'radius': round(float(node.get('corner', 0) or 0), 2)}

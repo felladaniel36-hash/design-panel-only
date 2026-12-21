@@ -2,7 +2,7 @@
 
 The template fixture (scripts/gen_template_fixture.js) covers Text, Frame and
 Rectangle nodes. This builds the remaining renderer branches: icons (legacy and
-Material), ellipse sectors, polygons, stars, vector paths, curved text,
+Material), ellipse sectors, polygons, vector paths, curved text,
 design sections, groups, sticky behaviour, page/toast events, motion, hidden and
 mobile-hidden nodes. Output: tests/fixtures/coverage_fixture.json.
 
@@ -50,13 +50,15 @@ def page(pid, name, width, height):
              arcSweep=120, fill='Solid', tint='#20b7a0', parentUid='sec'),
         node('poly', 'Polygon', (0.35, 0.5, 0.1, 0.1), sides=6, fill='Solid', tint='#f59e0b',
              parentUid='sec'),
-        node('star', 'Star', (0.5, 0.5, 0.1, 0.1), sides=5, curve=50, fill='Solid',
+        # Step 16 purge: mirrors remap-on-load — Star→Polygon keeps the same
+        # box + sides; Curve→Path keeps its points (kinds no longer exist).
+        node('star', 'Polygon', (0.5, 0.5, 0.1, 0.1), sides=5, curve=50, fill='Solid',
              tint='#a855f7', parentUid='sec'),
         node('path', 'Path', (0.65, 0.5, 0.1, 0.1), vector=json.dumps({
             'nodes': [{'x': 0, 'y': 0, 'type': 'corner'}, {'x': 1, 'y': 0, 'type': 'corner'},
                       {'x': 0.5, 'y': 1, 'type': 'corner'}], 'closed': True}),
             closed=True, fill='Solid', tint='#0ea5e9', parentUid='sec'),
-        node('curve', 'Curve', (0.8, 0.5, 0.15, 0.1), points=json.dumps(
+        node('curve', 'Path', (0.8, 0.5, 0.15, 0.1), points=json.dumps(
             [[0, 0.5, 0.1, 0], [1, 0.5, -0.1, 0]]), closed=False, parentUid='sec'),
         node('arc', 'Text', (0.1, 0.65, 0.4, 0.06), caption='Curved headline', textCurve=40,
              semantic='span', parentUid='sec'),

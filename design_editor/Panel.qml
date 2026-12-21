@@ -12,6 +12,11 @@ import "vector.js" as Vector
 import "catalog.js" as Catalog
 import "glyphs.js" as Glyphs
 import "templates.js" as Templates
+import "toolrail_pager.js" as Pager
+import "footprint.js" as Footprint
+import "segment_cache.js" as SegmentCache
+import "angle_snap.js" as AngleSnap
+import "crop_bounds.js" as CropBounds
 
 Window {
     id: panel
@@ -34,7 +39,6 @@ Window {
     palette.placeholderText: panelTheme.fg_faint
     palette.light: panelTheme.border; palette.mid: panelTheme.border_soft; palette.dark: panelTheme.editor
 
-    readonly property int chromeHeight: 0
     property bool isClosing: false
     property bool finishedEmitted: false
     property string projectPath: ""
@@ -117,7 +121,7 @@ Window {
         }
         record(before)
     }
-    property bool templatesOpen:true
+    property bool templatesOpen:false
     function addTemplate(key,px,py) {
         if(responsivePreview)return
         const entry=Templates.catalog.find(function(t){return t[1]===key});if(!entry)return
@@ -189,8 +193,6 @@ Window {
             return "Click to select. Shift-click to add objects to the selection. Click again to switch between resize and rotation handles."
         if (panel.dockTab === 0 && panel.tool === "Shape")
             return "Drag nodes or segments to edit the contour. Double-click a segment to insert a node."
-        if (panel.dockTab === 0 && panel.tool === "Angled Rectangle")
-            return "Drag a baseline, then click to set the perpendicular depth."
         if (panel.dockTab === 0) return "Active tool: " + panel.tool
         if (panel.selectedShape >= 0) { const o = shapes.get(panel.selectedShape); return o.label || o.kind }
         return "Select an object to edit its properties."
@@ -285,7 +287,7 @@ Window {
         if(!doc||!Array.isArray(doc.pages)||!doc.pages.length||!doc.project)return "Project open failed: unreadable response"
         // Commit an active edit even when the current tool is already Select.
         resetFontAndEditStateForNewProject()
-        cancelKnife();tool="Select"
+        tool="Select"
         pages=doc.pages;projectAssets=Array.isArray(doc.assets)?doc.assets:[]
         if(source)rememberProject(source);else projectDirectory=""
         activePage=Math.max(0,pages.findIndex(p=>p.id===doc.activePageId))
@@ -743,6 +745,23 @@ Window {
         }
         record(before)
     }
+    // R10(a): with the Crop tool active and exactly one crop-able shape
+    // selected, the frame defaults to that shape's post-crop bounds (the
+    // same single source the grips and outline use) until the user drags a
+    // new box (activeBox) or a fresh pendingCrop exists. Never feeds
+    // applyCrop (which reads pendingCrop only) and never mutates content.
+    function selectionCropBox(){
+        if(panel.tool!=="Crop")return null
+        const chosen=selectedIndices()
+        if(chosen.length!==1)return null
+        const item=renderedObjects.itemAt(chosen[0])
+        if(!item)return null
+        if(!["Path","Rectangle","Ellipse","Polygon","Section"].includes(item.node.kind))return null
+        const v=item.selectionBox
+        const tl=item.mapToItem(pointer,v.l,v.t), br=item.mapToItem(pointer,v.r,v.b)
+        return {sx:Math.min(tl.x,br.x)/design.width, sy:Math.min(tl.y,br.y)/design.height,
+                sw:Math.abs(br.x-tl.x)/design.width, sh:Math.abs(br.y-tl.y)/design.height}
+    }
     function arrangeSelection(action){
         const roots=selectionRoots(), boxes=[], members=new Map()
         if(roots.length<2)return
@@ -859,7 +878,7 @@ Window {
         record(before)
     }
     function outlineTargets() {
-        return selectedIndices().filter(i=>["Text","Icon","Frame","Section","Rectangle","Ellipse","Polygon","Star","Curve","Path"].includes(shapes.get(i).kind))
+        return selectedIndices().filter(i=>["Text","Icon","Frame","Section","Rectangle","Ellipse","Polygon","Path"].includes(shapes.get(i).kind))
     }
     function outlineWidth(o) {
         if(o.kind==="Text")return o.textStroke
@@ -914,7 +933,7 @@ Window {
         for(const i of indices){
             const o=shapes.get(i)
             if(parents.has(o.uid)||o.crop||o.clipL||o.clipT||o.clipR||o.clipB||o.canvasHidden||
-                !(o.kind==="Path"&&!Vector.read(o).closed||o.kind==="Curve"||o.kind==="Ellipse"&&o.ellipseMode==="Arc"))return []
+                !(o.kind==="Path"&&!Vector.read(o).closed||o.kind==="Ellipse"&&o.ellipseMode==="Arc"))return []
         }
         return indices
     }
@@ -1027,8 +1046,11 @@ Window {
                 const ratio=axis==="x"?ratioX:ratioY
                 let lo=Infinity,hi=-Infinity
                 for(const o of data.layers)if(o.kind!=="Group"){
-                    lo=Math.min(lo,o["s"+axis]*ratio)
-                    hi=Math.max(hi,(o["s"+axis]+o[axis==="x"?"sw":"sh"])*ratio)
+                    // R5: rotation-aware bounds — true visual extent about the
+                    // node's center (θ=0 reduces to the old s…s+size math).
+                    const e=Footprint.boxExtent(o.sx,o.sy,o.sw,o.sh,o.angle)
+                    lo=Math.min(lo,(axis==="x"?e.xLo:e.yLo)*ratio)
+                    hi=Math.max(hi,(axis==="x"?e.xHi:e.yHi)*ratio)
                 }
                 if(hi-lo<=1){if(axis==="x")dx=Drawing.clamp(dx,-lo,1-hi);else dy=Drawing.clamp(dy,-lo,1-hi)}
             }
@@ -1076,7 +1098,7 @@ Window {
     property var rectangleDraft: null
     property int rectangleStage: 0
     property bool rectangleAsPath: false
-    onToolChanged: { if(editingTextUid)finishTextEdit(false);if(tool!=="Select")previousTool=tool;if(tool!=="Shape")manualMergeIds=[]; penPoints=[]; axis=[]; selectedNodes=[]; pendingCrop=null; cancelRectangle(); cancelKnife(); clearSegmentPreview(); segmentStatus="" }
+    onToolChanged: { if(editingTextUid)finishTextEdit(false);if(tool!=="Select")previousTool=tool;if(tool!=="Shape")manualMergeIds=[]; penPoints=[]; penHover=null; selectedNodes=[]; pendingCrop=null; cancelRectangle(); clearSegmentPreview(); segmentStatus=""; if(tool==="Virtual Segment Delete")design.prewarmSegmentScene();else design.dropSegmentScene() }
     function cancelRectangle() { rectangleController.cancel();rectangleDraft=null;rectangleStage=0 }
     Shortcut { sequence:"Escape"; enabled: panel.rectangleStage>0; onActivated: panel.cancelRectangle() }
     function convertIcon(index) {
@@ -1101,7 +1123,7 @@ Window {
         const o=Tools.copy(shapes.get(selectedShape))
         if(o.locked)return
         if(o.kind==="Icon"){convertIcon(selectedShape);return}
-        if(!["Rectangle","Ellipse","Polygon","Star","Curve","Section","Frame"].includes(o.kind))return
+        if(!["Rectangle","Ellipse","Polygon","Section","Frame"].includes(o.kind))return
         const before=snapshot(), v=Vector.convert(o,o.sw*gridSpec.w,o.sh*gridSpec.h)
         shapes.set(selectedShape,{kind:"Path",vector:JSON.stringify(v),closed:v.closed}); fitVectorBox(selectedShape);tool="Shape"; record(before)
     }
@@ -1171,26 +1193,8 @@ Window {
     property var segmentGesture: null
     function clearSegmentPreview(){segmentPreview=[];segmentArea=null;segmentTrace=[];segmentGesture=null}
     Shortcut { sequence:"Escape";enabled:panel.toolKeys&&panel.tool==="Virtual Segment Delete"&&segmentPointer.pressed;onActivated:{segmentPointer.canceled=true;panel.clearSegmentPreview()} }
-    property string knifeMode: "2-point"
-    property string knifeSpan: "None"
-    property int knifeDistance: 12
-    property int knifeSmooth: 3
-    property bool knifeClose: true
-    property bool knifeOutline: false
-    property var knifeAnchors: []
-    property var knifeDraft: []
-    property string knifeStatus: ""
-    function cancelKnife(){knifeAnchors=[];knifeDraft=[];knifeStatus=""}
-    function finishKnife(){
-        const before=snapshot(), path=design.knifeBezier(knifeAnchors)
-        cancelKnife();design.applyKnife(path);record(before)
-    }
-    onKnifeModeChanged: cancelKnife()
-    Shortcut { sequence:"A"; enabled:panel.toolKeys&&panel.tool==="Knife"&&!pointer.pressed;onActivated:panel.knifeMode=panel.knifeMode==="2-point"?"Freehand":panel.knifeMode==="Freehand"?"Bézier":"2-point" }
-    Shortcut { sequence:"Return"; enabled:panel.toolKeys&&panel.tool==="Knife"&&panel.knifeAnchors.length>1;onActivated:panel.finishKnife() }
-    Shortcut { sequence:"Escape"; enabled:panel.toolKeys&&panel.tool==="Knife"&&(panel.knifeAnchors.length>0||panel.knifeDraft.length>0);onActivated:{panel.cancelKnife();pointer.knifeCanceled=true} }
     property var penPoints: []
-    property var axis: []
+    property var penHover: null
     function addPath(points, closed, source) {
         if(points.length<2)return
         const node=source || Tools.copy({sx:0,sy:0,sw:0,sh:0,kind:"Path",tint:ink.toString(),caption:"",padding:0})
@@ -1359,6 +1363,13 @@ Window {
                             Scale { origin.x:obj.width/2; origin.y:obj.height/2; xScale:obj.node.flipX?-1:1; yScale:obj.node.flipY?-1:1 }]
                         readonly property real unit: design.width / panel.gridSpec.w
                         readonly property var style: Tools.copy(node)
+                        // R4/R10 single source of truth: the visible post-crop
+                        // bounds (CropBounds mirrors VectorShapeItem's clipper).
+                        readonly property var visibleBox: CropBounds.visibleRect(node, width, height)
+                        // Chrome outline rect: ink ∩ visible — full-box/path
+                        // bounds when uncropped (byte-identical to today),
+                        // exactly the crop rectangle when cropped.
+                        readonly property var selectionBox: CropBounds.outlineRect(textInkBounds, node, width, height)
                         function captionFor(n) {
                             const ui = n.uiType || ""
                             if (n.iconSide)
@@ -1554,11 +1565,18 @@ Window {
                             }
                         }
                         readonly property var nodeOverlay: panel.tool === "Shape" && panel.selectedShape === index &&
-                            ["Path","Rectangle","Ellipse","Polygon","Star","Curve","Section"].includes(node.kind)
+                            ["Path","Rectangle","Ellipse","Polygon","Section"].includes(node.kind)
                             ? Vector.convert(style, node.sw*panel.gridSpec.w, node.sh*panel.gridSpec.h) : null
+                        // R4/R10: chrome reads the post-crop visible rect —
+                        // when the shape is cropped the dashed outline is the
+                        // crop rectangle itself (bbox == crop rect, no
+                        // rounded-corner deviation); the source path is only
+                        // drawn while the whole shape is visible.
+                        readonly property var overlayBox: CropBounds.visibleRect(node, width, height)
+                        readonly property bool overlayClipped: overlayBox.l>0 || overlayBox.t>0 || overlayBox.r<width || overlayBox.b<height
                         Rectangle {
                             anchors.fill:parent; color:"transparent"
-                            visible:!!obj.nodeOverlay && obj.node.corner>0 && Vector.canRoundRectangle(obj.style,obj.node.sw*panel.gridSpec.w,obj.node.sh*panel.gridSpec.h)
+                            visible:!!obj.nodeOverlay && !obj.overlayClipped && obj.node.corner>0 && Vector.canRoundRectangle(obj.style,obj.node.sw*panel.gridSpec.w,obj.node.sh*panel.gridSpec.h)
                             border.color:panel.showPaper?"#303030":"#aab5c6";border.width:1/panel.zoom
                         }
                         VS.Shape {
@@ -1568,11 +1586,19 @@ Window {
                                 fillColor:"transparent";strokeColor:"#168aff";strokeWidth:1.25/panel.zoom
                                 strokeStyle:VS.ShapePath.DashLine;dashPattern:[4,4]
                                 capStyle:VS.ShapePath.FlatCap
-                                PathSvg {path:obj.nodeOverlay?Vector.svgData(obj.nodeOverlay,obj.width,obj.height):""}
+                                PathSvg {path:{
+                                    if(!obj.nodeOverlay)return ""
+                                    if(!obj.overlayClipped)return Vector.svgData(obj.nodeOverlay,obj.width,obj.height)
+                                    const v=obj.overlayBox
+                                    return "M"+v.l+" "+v.t+" L"+v.r+" "+v.t+" L"+v.r+" "+v.b+" L"+v.l+" "+v.b+" Z"
+                                }}
                             }
                         }
                         Repeater {
-                            model: obj.nodeOverlay ? obj.nodeOverlay.nodes : []
+                            model: !obj.nodeOverlay ? [] : (obj.overlayClipped ? obj.nodeOverlay.nodes.filter(function(n){
+                                const v=obj.overlayBox, x=n.x*obj.width, y=n.y*obj.height
+                                return x>=v.l && x<=v.r && y>=v.t && y<=v.b
+                            }) : obj.nodeOverlay.nodes)
                             delegate: Rectangle {
                                 id:anchorMarker
                                 required property var modelData
@@ -1608,7 +1634,9 @@ Window {
                         }
                         Item {
                             id:objectSelection
-                            x:obj.textInkBounds.x;y:obj.textInkBounds.y;width:obj.textInkBounds.width;height:obj.textInkBounds.height
+                            objectName:"object-selection"
+                            x:obj.selectionBox.l;y:obj.selectionBox.t
+                            width:Math.max(0,obj.selectionBox.r-obj.selectionBox.l);height:Math.max(0,obj.selectionBox.b-obj.selectionBox.t)
                             visible:panel.tool!=="Shape" && panel.editingTextUid!==obj.node.uid && (panel.selectedShape===index || panel.selection.includes(index))
                             readonly property real edge: 1/panel.zoom
                             readonly property color edgeColor:panel.tool==="Select"?(panel.showPaper?"#242424":"#d3d3d3"):"#168aff"
@@ -1710,6 +1738,17 @@ Window {
                     }
                     return nodes.length>1?JSON.stringify({closed:!!closed,nodes:nodes}):""
                 }
+                // R8: one scene per content version — prewarmed on VSD activation,
+                // queried on hover and press. The key is the scene's full input
+                // state: snapshot() (nodes + page height/width) plus layoutMode
+                // (frameWidth when framePreset is unset) and the between-nodes
+                // mode — so every mutation path rebuilds exactly once and hover
+                // never pays the rebuild.
+                property var segmentCache: SegmentCache.create()
+                function segmentSceneKey(){ return panel.snapshot()+"|"+panel.layoutMode+"|"+(panel.segmentBetweenNodes?1:0) }
+                function segmentSceneCached(){ return SegmentCache.get(segmentCache, segmentSceneKey(), segmentScene) }
+                function prewarmSegmentScene(){ segmentSceneCached() }
+                function dropSegmentScene(){ SegmentCache.drop(segmentCache) }
                 function segmentScene() {
                     const all=panel.nodes(), layers=[],icons=new Map(),partsByKey=new Map()
                     let key=all.length
@@ -1717,7 +1756,7 @@ Window {
                     const parents=new Set(all.map(o=>o.parentUid).filter(Boolean)), byUid=new Map(all.map(o=>[o.uid,o]))
                     for(let i=0;i<all.length;i++) {
                         const o=all[i],item=renderedObjects.itemAt(i)
-                        if(!item||o.hidden||o.canvasHidden||o.crop||o.clipL||o.clipT||o.clipR||o.clipB||!["Rectangle","Section","Ellipse","Polygon","Star","Path","Curve","Frame","Icon"].includes(o.kind))continue
+                        if(!item||o.hidden||o.canvasHidden||o.crop||o.clipL||o.clipT||o.clipR||o.clipB||!["Rectangle","Section","Ellipse","Polygon","Path","Frame","Icon"].includes(o.kind))continue
                         let editable=!o.locked&&!parents.has(o.uid), hidden=false
                         for(let uid=o.groupUid,j=0;uid&&j<all.length;j++) {
                             const g=byUid.get(uid);if(!g)break
@@ -1746,7 +1785,7 @@ Window {
                     const w=panel.gridSpec.w,h=panel.contentHeightPx
                     const gesture=panel.segmentGesture
                     if(apply&&gesture&&panel.snapshot()!==segmentPointer.beforeEdit){panel.segmentStatus="Page changed — drag again to trim";return}
-                    const scene=gesture?gesture.scene:segmentScene()
+                    const scene=gesture?gesture.scene:segmentSceneCached()
                     const request={point:[x*w,y*h],tolerance:7*w/(design.width*panel.zoom),apply:apply}
                     if(drag&&free)request.trace=segmentPointer.samples.concat([[x,y]]).map(p=>[p[0]*w,p[1]*h])
                     else if(drag)request.region=[Math.min(segmentPointer.startX,x)*w,Math.min(segmentPointer.startY,y)*h,Math.max(segmentPointer.startX,x)*w,Math.max(segmentPointer.startY,y)*h]
@@ -1796,75 +1835,6 @@ Window {
                     }
                     panel.selection=[];panel.selectedShape=-1;panel.selectedNodes=[];panel.pickPivot=null;panel.pickRevision++
                 }
-                function knifeSnap(first,x,y,modifiers) {
-                    if(!(modifiers&Qt.ShiftModifier)||!(modifiers&Qt.ControlModifier))return [x,y]
-                    const dx=(x-first.x)*width,dy=(y-first.y)*height, length=Math.hypot(dx,dy)
-                    const step=Math.PI/12, angle=Math.round(Math.atan2(dy,dx)/step)*step
-                    return [first.x+Math.cos(angle)*length/width,first.y+Math.sin(angle)*length/height]
-                }
-                function knifeBezier(anchors) {
-                    if(!anchors.length)return []
-                    const a=anchors[0], result=[[a.x,a.y]]
-                    for(let i=1;i<anchors.length;i++) {
-                        const p=anchors[i-1],q=anchors[i]
-                        const steps=p.dx||p.dy||q.dx||q.dy?Math.max(8,Math.min(180,Math.ceil((Math.hypot((q.x-p.x)*width,(q.y-p.y)*height)+Math.hypot(p.dx*width,p.dy*height)+Math.hypot(q.dx*width,q.dy*height))/4))):1
-                        for(let j=1;j<=steps;j++) {
-                            const t=j/steps,u=1-t
-                            result.push([u*u*u*p.x+3*u*u*t*(p.x+p.dx)+3*u*t*t*(q.x-q.dx)+t*t*t*q.x,
-                                         u*u*u*p.y+3*u*u*t*(p.y+p.dy)+3*u*t*t*(q.y-q.dy)+t*t*t*q.y])
-                        }
-                    }
-                    return result
-                }
-                function knifeFreehand(points) {
-                    const w=panel.gridSpec.w,h=panel.contentHeightPx
-                    return Gesture.simplify(points.map(p=>[p[0]*w,p[1]*h]),panel.knifeSmooth).map(p=>[p[0]/w,p[1]/h])
-                }
-                function applyKnife(points) {
-                    if(points.length<2)return
-                    const w=panel.gridSpec.w,h=panel.contentHeightPx, scope=panel.selectedIndices(), roots=panel.selectionRoots()
-                    const blade=points.map(p=>[p[0]*w,p[1]*h]), edits=[]
-                    const sources=panel.nodes(), parents=new Set(sources.map(o=>o.parentUid).filter(Boolean))
-                    const byUid=new Map(sources.map(o=>[o.uid,o]))
-                    function disabledGroup(o){
-                        for(let uid=o.groupUid,j=0;uid&&j<sources.length;j++){
-                            const g=byUid.get(uid);if(!g)break
-                            if(g.locked||g.hidden||g.canvasHidden)return true
-                            uid=g.groupUid
-                        }
-                        return false
-                    }
-                    for(let i=0;i<shapes.count;i++) {
-                        if(roots.length&&!scope.includes(i))continue
-                        const o=sources[i], item=renderedObjects.itemAt(i)
-                        if(!item||o.locked||o.hidden||o.canvasHidden||disabledGroup(o)||parents.has(o.uid)||o.crop||o.clipL||o.clipT||o.clipR||o.clipB||!["Rectangle","Section","Ellipse","Polygon","Star","Path","Curve"].includes(o.kind))continue
-                        const v=absoluteVector(o,item);if(!v)continue
-                        const result=JSON.parse(pickController.knife(JSON.stringify({commands:v.commands,closed:v.closed,knife:blade,span:panel.knifeSpan,distance:panel.knifeDistance,auto_close:panel.knifeClose,outline:panel.knifeOutline?o.stroke:0})))
-                        const pieces=result.filter(p=>p.paint!=="fill"||o.fill!=="None")
-                        if(pieces.length)edits.push({index:i,source:o,pieces:pieces})
-                    }
-                    if(!edits.length){panel.knifeStatus="No split — cross the object from edge to edge";return}
-                    const picked=new Set(roots.map(i=>sources[i].uid))
-                    for(let j=edits.length-1;j>=0;j--) {
-                        const edit=edits[j], o=edit.source
-                        shapes.remove(edit.index)
-                        for(let k=0;k<edit.pieces.length;k++) {
-                            const p=edit.pieces[k], uid=k?"node-"+(++panel.serial):o.uid
-                            const geometry=Gesture.path(p.points.map(pt=>[pt[0]/w,pt[1]/h]),p.closed)
-                            const node=Object.assign({},o,geometry,{uid:uid,label:(o.label||o.kind)+" · cut",kind:"Path",vector:"",angle:0,skew:0,skewY:0,flipX:false,flipY:false,corner:0,semantic:"Auto",templateNode:false,companionUid:""})
-                            if(p.paint!=="keep")node.stroke=0
-                            else if(!p.closed&&!node.stroke){node.stroke=1;node.outline=o.tint}
-                            if(p.paint==="outline"){node.tint=o.outline;node.fill="Solid"}
-                            shapes.insert(edit.index+k,Tools.copy(node))
-                            if(picked.has(o.uid))picked.add(uid)
-                        }
-                    }
-                    panel.selection=[]
-                    for(let i=0;i<shapes.count;i++)if(picked.has(shapes.get(i).uid))panel.selection=panel.selection.concat([i])
-                    panel.selectedShape=panel.selection.length?panel.selection[panel.selection.length-1]:-1
-                    panel.pickPivot=null;panel.pickRevision++
-                    panel.knifeStatus="Split "+edits.length+(edits.length===1?" object":" objects")
-                }
                 function pickHits(x,y,includeGroups) {
                     let hits=[]
                     for(let i=shapes.count-1;i>=0;--i) {
@@ -1881,8 +1851,9 @@ Window {
                 }
                 MouseArea {
                     anchors.fill: parent
-                    hoverEnabled: panel.tool==="Angled Rectangle"||panel.tool==="Knife"
                     enabled: navigation.visible && panel.tool !== "Hand" && panel.tool !== "Virtual Segment Delete"
+                    hoverEnabled: panel.tool==="Pen"
+                    onExited: if(panel.tool==="Pen") panel.penHover=null
                     cursorShape: panel.tool==="Text"?Qt.IBeamCursor:panel.tool === "Select" ? Qt.ArrowCursor : Qt.CrossCursor
                     property real startX
                     property real startY
@@ -1890,6 +1861,7 @@ Window {
                     property real originY
                     property real originalW
                     property real originalH
+                    property real originalAngle
                     id: pointer
                     property string beforeEdit
                     property var samples: []
@@ -1928,7 +1900,7 @@ Window {
                             panel.selectedShape=idx;panel.selection=[idx];panel.selectedNodes=[]
                         }
                         const o=Tools.copy(shapes.get(idx))
-                        if(o.angle||o.skew||o.skewY||o.flipX||o.flipY||!["Path","Rectangle","Ellipse","Polygon","Star","Curve","Section"].includes(o.kind))return
+                        if(o.angle||o.skew||o.skewY||o.flipX||o.flipY||!["Path","Rectangle","Ellipse","Polygon","Section"].includes(o.kind))return
                         shapeBox=o;shapeIndex=idx
                         const pt=localShape(startX,startY)
                         const v=Vector.convert(o,o.sw*panel.gridSpec.w,o.sh*panel.gridSpec.h)
@@ -1969,7 +1941,7 @@ Window {
                     property bool transformMode: false
                     property bool wasSelected: false
                     property bool moved: false
-                    property bool knifeCanceled:false
+                    property bool pendingCreate: false // R6: generic creator armed at press, spawns on threshold crossing
                     function rectanglePoint(mouse) {
                         const centered=!!(mouse.modifiers&Qt.ShiftModifier),square=!!(mouse.modifiers&Qt.ControlModifier)
                         const snap=panel.tool==="Rectangle"&&panel.snapEnabled&&!centered&&!square
@@ -1981,7 +1953,7 @@ Window {
                         return [snap?(sx.guide>=0?sx.guide:Drawing.nearest(mx,panel.gridSpec.x))*width:mouse.x,
                                 snap?(sy.guide>=0?sy.guide:Drawing.nearest(my,panel.gridSpec.y))*height:mouse.y,centered,square]
                     }
-                    function isRectangle() { return panel.tool==="Rectangle"||panel.tool==="Angled Rectangle" }
+                    function isRectangle() { return panel.tool==="Rectangle" }
                     onReleased: function(mouse) {
                         panel.guideX=-1;panel.guideY=-1
                         const ex=mouse.x/width, ey=mouse.y/height
@@ -2002,7 +1974,7 @@ Window {
                         } else if(tool==="Text") {
                             if(textTarget>=0)panel.beginTextEdit(textTarget,false,Qt.point(startX*width,startY*height),moved?Qt.point(mouse.x,mouse.y):null)
                             else if(!moved&&textHost>=0){const box=panel.shapeTextFrame(textHost);panel.newText(startX,startY,box,box?box.host:"")}
-                            else panel.newText(startX,startY,activeBox)
+                            else if(moved)panel.newText(startX,startY,activeBox) // R6: empty-canvas spawn only past the drag threshold
                             activeBox=null;return
                         } else if(tool==="Shape" && shapeMode==="text-curve") {
                             if(moved&&shapeTextTracking)panel.fitPointText(shapeIndex)
@@ -2021,34 +1993,15 @@ Window {
                             panel.fitVectorBox(shapeIndex)
                         } else if(tool==="Pen") {
                             if(panel.penPoints.length>2 && Math.hypot((startX-panel.penPoints[0][0])*width,(startY-panel.penPoints[0][1])*height)<10) panel.finishPen(true)
-                            else panel.penPoints=panel.penPoints.concat([[startX,startY,ex-startX,ey-startY]])
-                        } else if(tool==="Freehand") {
-                            panel.addPath(Gesture.simplify(samples.concat([[ex,ey]]),.003),false)
-                        } else if(tool==="Angled Rectangle" || tool==="Angled Ellipse") {
-                            if(!panel.axis.length && moved) panel.axis=[startX,startY,ex,ey]
-                            else if(panel.axis.length) {
-                                const a=panel.axis,dx=(a[2]-a[0])*width,dy=(a[3]-a[1])*height,len=Math.hypot(dx,dy)
-                                const depth=(dx*(ey-a[1])*height-dy*(ex-a[0])*width)/len
-                                const cx=(a[0]+a[2])/2-dy/len*depth/(2*width),cy=(a[1]+a[3])/2+dx/len*depth/(2*height)
-                                const halfW=len/(2*width),halfH=Math.max(2,Math.abs(depth))/(2*height)
-                                panel.selection=[]
-                                shapes.append(Tools.copy({uid:"node-"+(++panel.serial),label:tool,kind:tool==="Angled Rectangle"?"Rectangle":"Ellipse",sx:cx-halfW,sy:cy-halfH,sw:2*halfW,sh:2*halfH,angle:Math.atan2(dy,dx)*180/Math.PI,tint:panel.ink.toString(),padding:0,caption:""}))
-                                panel.selectedShape=shapes.count-1;panel.axis=[]
+                            else {
+                                let px=startX,py=startY
+                                if(panel.penPoints.length){
+                                    const base=panel.penPoints[panel.penPoints.length-1]
+                                    const snapped=AngleSnap.angleSnap(startX,startY,base[0],base[1],width,height,Math.PI/4,!!(mouse.modifiers&Qt.ShiftModifier))
+                                    px=snapped[0];py=snapped[1]
+                                }
+                                panel.penPoints=panel.penPoints.concat([[px,py,ex-startX,ey-startY]])
                             }
-                        } else if(tool==="Knife") {
-                            moved=moved||Math.hypot((ex-startX)*width,(ey-startY)*height)>3
-                            if(knifeCanceled){panel.cancelKnife();return}
-                            if(panel.knifeMode==="Bézier") {
-                                const base=panel.knifeAnchors.length?design.knifeSnap(panel.knifeAnchors[panel.knifeAnchors.length-1],startX,startY,mouse.modifiers):[startX,startY]
-                                const next={x:base[0],y:base[1],dx:moved?ex-startX:0,dy:moved?ey-startY:0}
-                                if(!panel.knifeAnchors.length||Math.hypot(next.x-panel.knifeAnchors[panel.knifeAnchors.length-1].x,next.y-panel.knifeAnchors[panel.knifeAnchors.length-1].y)>1e-5)panel.knifeAnchors=panel.knifeAnchors.concat([next])
-                                panel.knifeDraft=design.knifeBezier(panel.knifeAnchors)
-                            } else if(panel.knifeMode==="Freehand") {
-                                panel.knifeDraft=[];if(moved)design.applyKnife(design.knifeFreehand(samples.concat([[ex,ey]])))
-                            } else if(panel.knifeAnchors.length||moved) {
-                                const first=panel.knifeAnchors.length?panel.knifeAnchors[0]:{x:startX,y:startY}
-                                panel.cancelKnife();design.applyKnife([[first.x,first.y],design.knifeSnap(first,ex,ey,mouse.modifiers)])
-                            } else panel.knifeAnchors=[{x:ex,y:ey,dx:0,dy:0}]
                         } else if(tool==="Crop" && activeBox && panel.selectedShape>=0) {
                             panel.pendingCrop=activeBox
                         } else if(tool==="Zoom") {
@@ -2066,16 +2019,16 @@ Window {
                         activeBox=null;marqueeStart=false;panel.guideX=-1;panel.guideY=-1
                         if(tool!=="Eraser")panel.record(beforeEdit)
                     }
-                    onCanceled: { if(panel.tool==="Knife")panel.cancelKnife();panel.guideX=-1;panel.guideY=-1; if(isRectangle())panel.cancelRectangle(); activeBox=null;marqueeStart=false; if (panel.tool !== "Eraser" && beforeEdit) panel.restore(JSON.parse(beforeEdit),false) }
+                    onCanceled: { panel.guideX=-1;panel.guideY=-1; if(isRectangle())panel.cancelRectangle(); activeBox=null;marqueeStart=false; if (panel.tool !== "Eraser" && beforeEdit) panel.restore(JSON.parse(beforeEdit),false) }
                     onPressed: function(mouse) {
                         if(panel.editingTextUid)panel.finishTextEdit(false)
                         beforeEdit = panel.snapshot()
                         startX = mouse.x / width; startY = mouse.y / height
-                        knifeCanceled=false;moved=false; activeBox=null; samples=[[startX,startY]]; moving=[];marqueeStart=false;wasSelected=false
+                        moved=false; activeBox=null; samples=[[startX,startY]]; moving=[];marqueeStart=false;wasSelected=false;pendingCreate=false
                         marqueePrior=panel.selectionRoots().slice()
                         const tool=panel.tool
                         if(isRectangle()) {
-                            const pt=rectanglePoint(mouse);rectangleController.press(pt[0],pt[1],tool==="Angled Rectangle")
+                            const pt=rectanglePoint(mouse);rectangleController.press(pt[0],pt[1],false)
                             if(!panel.rectangleStage)panel.rectangleStage=1
                             panel.rectangleDraft=JSON.parse(rectangleController.preview(pt[0],pt[1],pt[2],pt[3]));return
                         }
@@ -2085,7 +2038,7 @@ Window {
                             textHost=textTarget<0&&hits.length&&panel.shapeTextFrame(hits[0])?hits[0]:-1
                             return
                         }
-                        if(["Pen","Freehand","Zoom","Angled Rectangle","Angled Ellipse","Knife","Crop"].includes(tool))return
+                        if(["Pen","Zoom","Crop"].includes(tool))return
                         const previous=panel.selectedShape
                         if(tool==="Shape"){startShape(mouse);return}
                         if (["Select","Eraser"].includes(tool)) {
@@ -2101,40 +2054,37 @@ Window {
                             panel.selection=list; if(!list.includes(idx)){panel.selectedShape=list.length?list[list.length-1]:-1;return}
                             const members=panel.selectedIndices()
                             if(!members.length)return
-                            const o=shapes.get(members.includes(idx)?idx:members[0]);originX=o.sx;originY=o.sy;originalW=o.sw;originalH=o.sh
+                            const o=shapes.get(members.includes(idx)?idx:members[0]);originX=o.sx;originY=o.sy;originalW=o.sw;originalH=o.sh;originalAngle=o.angle
                             moving=members.map(function(i){const n=shapes.get(i);return [i,n.sx,n.sy]})
                         } else {
+                            // R6: no press-create — arm the spawn; the move handler
+                            // creates once the shared drag threshold is crossed, so a
+                            // pure click leaves no node and no undo entry.
                             panel.selection=[]
-                            const gx=panel.gridSpec.x,gy=panel.gridSpec.y
-                            const xx=panel.snapEnabled?Drawing.span(startX,startX+.001,gx):[startX,.001]
-                            const yy=panel.snapEnabled?Drawing.span(startY,startY+.001,gy):[startY,.001]
-                            shapes.append(Tools.copy({uid:"node-"+(++panel.serial),label:panel.tool,sx:xx[0],sy:yy[0],sw:xx[1],sh:yy[1],kind:panel.tool,tint:panel.ink.toString(),caption:"",padding:0}))
-                            panel.selectedShape = shapes.count - 1
+                            panel.selectedShape=-1
+                            pendingCreate=true
                         }
                     }
                     onPositionChanged: function(mouse) {
+                        if(panel.tool==="Pen"){panel.penHover=[mouse.x/width,mouse.y/height,!!(mouse.modifiers&Qt.ShiftModifier)];return}
                         if(isRectangle() && panel.rectangleStage && (pressed||panel.rectangleStage===2)) {
                             const pt=rectanglePoint(mouse);panel.rectangleDraft=JSON.parse(rectangleController.preview(pt[0],pt[1],pt[2],pt[3]));return
                         }
-                        if(panel.tool==="Knife"){
-                            if(knifeCanceled)return
-                            const x=mouse.x/width,y=mouse.y/height, anchors=panel.knifeAnchors
-                            if(pressed&&Math.hypot((x-startX)*width,(y-startY)*height)>3)moved=true
-                            if(panel.knifeMode==="Bézier") {
-                                const base=anchors.length?design.knifeSnap(anchors[anchors.length-1],pressed?startX:x,pressed?startY:y,mouse.modifiers):[pressed?startX:x,pressed?startY:y]
-                                const next={x:base[0],y:base[1],dx:pressed&&moved?x-startX:0,dy:pressed&&moved?y-startY:0}
-                                panel.knifeDraft=design.knifeBezier(anchors.concat([next]))
-                            } else if(panel.knifeMode==="Freehand"&&pressed){
-                                const last=samples[samples.length-1];if(samples.length<2000&&Math.hypot((x-last[0])*width,(y-last[1])*height)>=1)samples=samples.concat([[x,y]])
-                                panel.knifeDraft=design.knifeFreehand(samples)
-                            } else if(anchors.length||pressed){
-                                const first=anchors.length?anchors[0]:{x:startX,y:startY};panel.knifeDraft=[[first.x,first.y],design.knifeSnap(first,x,y,mouse.modifiers)]
-                            }
-                            return
-                        }
                         if(!pressed)return
-                        const i=panel.selectedShape, x=mouse.x/width,y=mouse.y/height,dx=x-startX,dy=y-startY,tool=panel.tool
-                        if(Math.hypot(dx*width,dy*height)*panel.zoom>3){moved=true;if(tool==="Select")textPickDelay.stop()}
+                        const x=mouse.x/width,y=mouse.y/height,dx=x-startX,dy=y-startY,tool=panel.tool
+                        if(Math.hypot(dx*width,dy*height)*panel.zoom>=3){moved=true;if(tool==="Select")textPickDelay.stop()}
+                        if(moved&&pendingCreate){
+                            // R6: threshold crossed → spawn the generic node here.
+                            // The moved-predicate above is the single drag-threshold
+                            // source (no second constant); the box is set below.
+                            pendingCreate=false
+                            const gx=panel.gridSpec.x,gy=panel.gridSpec.y
+                            const xx=panel.snapEnabled?Drawing.span(startX,startX+.001,gx):[startX,.001]
+                            const yy=panel.snapEnabled?Drawing.span(startY,startY+.001,gy):[startY,.001]
+                            shapes.append(Tools.copy({uid:"node-"+(++panel.serial),label:tool,sx:xx[0],sy:yy[0],sw:xx[1],sh:yy[1],kind:tool,tint:panel.ink.toString(),caption:"",padding:0}))
+                            panel.selectedShape=shapes.count-1
+                        }
+                        const i=panel.selectedShape
                         if(tool==="Shape") {
                             if(!shapeBox||shapeIndex<0||!moved)return
                             if(shapeMode==="text-curve"){
@@ -2156,15 +2106,19 @@ Window {
                             return
                         }
                         if(tool==="Text"){if(moved&&textTarget<0)activeBox=Gesture.box(startX,startY,x,y,width,height,false,false);return}
-                        if(tool==="Freehand"){if(samples.length<1200)samples=samples.concat([[x,y]]);return}
                         if(tool==="Select"&&marqueeStart&&panel.freehandPick){if(samples.length<1200&&moved)samples=samples.concat([[x,y]]);return}
-                        if(["Crop","Zoom","Knife"].includes(tool)||(tool==="Select"&&marqueeStart)){if(moved)activeBox=Gesture.box(startX,startY,x,y,width,height,false,false);return}
-                        if(i<0||["Pen","Eraser","Angled Rectangle","Angled Ellipse","Text"].includes(tool))return
+                        if(["Crop","Zoom"].includes(tool)||(tool==="Select"&&marqueeStart)){if(moved)activeBox=Gesture.box(startX,startY,x,y,width,height,false,false);return}
+                        if(i<0||["Pen","Eraser","Text"].includes(tool))return
                         if(tool==="Select") {
                             if(!moving.length)return
                             const primary={sw:originalW,sh:originalH},gx=panel.gridSpec.x,gy=panel.gridSpec.y
-                            let nx=panel.snapEnabled&&primary.sw<=gx[gx.length-1]-gx[0]?Drawing.place(originX+dx,primary.sw,gx)-originX:dx
-                            let ny=panel.snapEnabled&&primary.sh<=gy[gy.length-1]-gy[0]?Drawing.place(originY+dy,primary.sh,gy)-originY:dy
+                            // R5: clamp against the true rotated footprint — place()
+                            // is fed the VISUAL box (value shifted by the origin
+                            // offset); at θ=0 dx=dy=0, vw=w, vh=h so the expression
+                            // reduces byte-identically to the old one.
+                            const fp=Footprint.visualBox(primary.sw,primary.sh,originalAngle)
+                            let nx=panel.snapEnabled&&fp.vw<=gx[gx.length-1]-gx[0]?Drawing.place(originX+dx+fp.dx,fp.vw,gx)-fp.dx-originX:dx
+                            let ny=panel.snapEnabled&&fp.vh<=gy[gy.length-1]-gy[0]?Drawing.place(originY+dy+fp.dy,fp.vh,gy)-fp.dy-originY:dy
                             if(panel.snapEnabled && panel.objectGuides && !(mouse.modifiers & Qt.AltModifier)) {
                                 const targets=panel.alignmentTargets(moving.map(function(m){return m[0]}))
                                 const ax=Drawing.smartSnap(originX+dx,primary.sw,targets.x,6/(width*panel.zoom))
@@ -2176,7 +2130,7 @@ Window {
                             for(const m of moving)shapes.set(m[0],{sx:m[1]+nx,sy:m[2]+ny})
                             panel.pickPivot=null;panel.pickRevision++
                         } else {
-                            const radial=tool==="Polygon"||tool==="Star",center=radial||!!(mouse.modifiers&Qt.ShiftModifier),square=radial||!!(mouse.modifiers&Qt.ControlModifier)
+                            const radial=tool==="Polygon",center=radial||!!(mouse.modifiers&Qt.ShiftModifier),square=radial||!!(mouse.modifiers&Qt.ControlModifier)
                             const b=Gesture.box(startX,startY,x,y,width,height,center,square)
                             if(panel.snapEnabled&&!center&&!square){const xx=Drawing.span(startX,x,panel.gridSpec.x),yy=Drawing.span(startY,y,panel.gridSpec.y);b.sx=xx[0];b.sw=xx[1];b.sy=yy[0];b.sh=yy[1]}
                             if(radial)b.angle=Math.atan2(dy*height,dx*width)*180/Math.PI+90
@@ -2226,7 +2180,7 @@ Window {
                             const o=shapes.get(i),item=renderedObjects.itemAt(i)
                             if(item){
                                 const geometry=[item.x,item.y,item.rotation,o.skew,o.skewY,o.flipX,o.flipY]
-                                const ink=item.textInkBounds,x0=ink.x,y0=ink.y,x1=x0+ink.width,y1=y0+ink.height
+                                const ink=item.selectionBox,x0=ink.l,y0=ink.t,x1=ink.r,y1=ink.b
                                 for(const xy of [[x0,y0],[x1,y0],[x1,y1],[x0,y1]]){
                                     const p=item.mapToItem(design,xy[0],xy[1]);l=Math.min(l,p.x);t=Math.min(t,p.y);r=Math.max(r,p.x);b=Math.max(b,p.y)
                                 }
@@ -2294,6 +2248,85 @@ Window {
                             }
                         }
                     }
+                    Repeater {
+                        model: {
+                            const revision=panel.pickRevision
+                            if(!handleDrag.box)return []
+                            const chosen=panel.selectedIndices()
+                            if(chosen.length!==1)return []
+                            const o=shapes.get(chosen[0])
+                            if(o.kind!=="Polygon")return []
+                            const item=renderedObjects.itemAt(chosen[0])
+                            if(!item)return []
+                            const mid=Vector.polygonMidpoints(o),out=[]
+                            for(let e=0;e<mid.length;e++){
+                                const p=item.mapToItem(design,mid[e][0]*item.width,mid[e][1]*item.height)
+                                out.push({x:p.x,y:p.y,edge:e})
+                            }
+                            return out
+                        }
+                        delegate: Item {
+                            id: notchGrip
+                            required property var modelData
+                            readonly property var gripItem: panel.selectedShape>=0?renderedObjects.itemAt(panel.selectedShape):null
+                            readonly property var gripCenter: gripItem?gripItem.mapToItem(design,gripItem.width/2,gripItem.height/2):null
+                            readonly property real notchT: {
+                                const o=panel.selectedShape>=0?shapes.get(panel.selectedShape):null
+                                if(!o||!o.notches)return 0
+                                let arr=[]
+                                try{arr=JSON.parse(o.notches)}catch(e){arr=[]}
+                                if(!(arr instanceof Array))arr=[]
+                                const v=Number(arr[modelData.edge])
+                                return isFinite(v)?Math.min(.45,Math.max(0,v)):0
+                            }
+                            visible: !!handleDrag.box && !pointer.transformMode
+                            width: 8/panel.zoom; height: width
+                            x: gripCenter?modelData.x+(gripCenter.x-modelData.x)*notchT-width/2:0
+                            y: gripCenter?modelData.y+(gripCenter.y-modelData.y)*notchT-height/2:0
+                            Rectangle {
+                                anchors.fill:parent; color:"#168aff"
+                                border.color:panel.showPaper?"#0c0c0c":"#ffffff"; border.width:1/panel.zoom
+                                radius:width/2
+                            }
+                            MouseArea {
+                                anchors.fill:parent; anchors.margins:-4/panel.zoom
+                                preventStealing:true; cursorShape:Qt.SizeAllCursor
+                                property string before:""
+                                property real midX:0
+                                property real midY:0
+                                property real ctrX:0
+                                property real ctrY:0
+                                onPressed:function(m){
+                                    const idx=panel.selectedShape
+                                    const o=idx>=0?shapes.get(idx):null
+                                    const item=idx>=0?renderedObjects.itemAt(idx):null
+                                    if(!o||o.kind!=="Polygon"||o.locked||o.hidden||!item){m.accepted=false;return}
+                                    before=panel.snapshot()
+                                    midX=notchGrip.modelData.x;midY=notchGrip.modelData.y
+                                    const c=item.mapToItem(design,item.width/2,item.height/2)
+                                    ctrX=c.x;ctrY=c.y
+                                }
+                                onPositionChanged:function(m){
+                                    if(!pressed)return
+                                    const p=mapToItem(design,m.x,m.y)
+                                    const vx=ctrX-midX,vy=ctrY-midY,den=vx*vx+vy*vy
+                                    if(den<=0)return
+                                    let t=((p.x-midX)*vx+(p.y-midY)*vy)/den
+                                    t=Math.max(0,Math.min(0.45,t))
+                                    const idx=panel.selectedShape,o=shapes.get(idx)
+                                    let arr=[]
+                                    if(o.notches){try{arr=JSON.parse(o.notches)}catch(e){arr=[]}}
+                                    if(!(arr instanceof Array))arr=[]
+                                    const count=Math.max(3,Math.min(24,Number(o.sides)||5))
+                                    while(arr.length<count)arr.push(0)
+                                    arr[notchGrip.modelData.edge]=t
+                                    shapes.setProperty(idx,"notches",JSON.stringify(arr))
+                                }
+                                onReleased:{panel.record(before)}
+                                onCanceled:{panel.restore(JSON.parse(before),false)}
+                            }
+                        }
+                    }
                 }
                 MouseArea {
                     anchors.fill:parent
@@ -2320,7 +2353,8 @@ Window {
                     onClicked:function(m){const p=mapToItem(viewport,m.x,m.y);panel.zoomAt(.8,p.x,p.y)}
                 }
                 Rectangle {
-                    readonly property var box:pointer.activeBox||(panel.tool==="Crop"?panel.pendingCrop:null)
+                    objectName:"crop-frame"
+                    readonly property var box:pointer.activeBox||(panel.tool==="Crop"?(panel.pendingCrop||panel.selectionCropBox()):null)
                     visible: !!box
                     x: visible ? box.sx*design.width : 0; y: visible ? box.sy*design.height : 0
                     width: visible ? box.sw*design.width : 0; height: visible ? box.sh*design.height : 0
@@ -2422,7 +2456,7 @@ Window {
                         dragged=false;canceled=false;freehand=!!(event.modifiers&Qt.AltModifier)
                         samples=[[startX,startY]]
                         panel.clearSegmentPreview();panel.segmentStatus=""
-                        panel.segmentGesture={scene:design.segmentScene(),targets:null,x:startX,y:startY}
+                        panel.segmentGesture={scene:design.segmentSceneCached(),targets:null,x:startX,y:startY}
                     }
                     // Qt normally swallows a second press/release when a
                     // double-click is accepted. Segment Delete has no double-click action.
@@ -2476,27 +2510,24 @@ Window {
                         PathSvg {path:panel.segmentPreview.map(line=>line.map((p,i)=>(i?" L ":"M ")+p[0]*design.width+" "+p[1]*design.height).join("")).join(" ")}
                     }
                 }
-                VS.Shape {
-                    visible:panel.tool==="Knife"&&panel.knifeDraft.length>1
-                    VS.ShapePath {
-                        strokeColor:"#067aff";strokeWidth:1.6/panel.zoom;fillColor:"transparent"
-                        PathSvg {path:panel.knifeDraft.map((p,i)=>(i?" L ":"M ")+p[0]*design.width+" "+p[1]*design.height).join("")}
-                    }
-                }
-                Repeater {
-                    model:panel.knifeAnchors
-                    delegate:Rectangle {
-                        required property var modelData
-                        x:modelData.x*design.width-width/2;y:modelData.y*design.height-height/2
-                        width:7/panel.zoom;height:width;color:"#067aff";border.color:"white"
-                    }
-                }
                 Repeater {
                     model: panel.penPoints
                     delegate: Rectangle {
                         required property var modelData
                         width: 7; height: 7; radius: 4; color: "#168aff"
                         x: modelData[0]*design.width-width/2; y: modelData[1]*design.height-height/2
+                    }
+                }
+                VS.Shape {
+                    visible: panel.tool==="Pen" && panel.penPoints.length>0 && !!panel.penHover
+                    VS.ShapePath {
+                        strokeColor:"#168aff";strokeWidth:1/panel.zoom;fillColor:"transparent"
+                        PathSvg {path:{
+                            if(!(panel.penPoints.length>0&&panel.penHover))return ""
+                            const base=panel.penPoints[panel.penPoints.length-1],h=panel.penHover
+                            const s=AngleSnap.angleSnap(h[0],h[1],base[0],base[1],design.width,design.height,Math.PI/4,h[2])
+                            return "M"+(base[0]*design.width)+" "+(base[1]*design.height)+" L"+(s[0]*design.width)+" "+(s[1]*design.height)
+                        }}
                     }
                 }
             }
@@ -2762,8 +2793,11 @@ Window {
         projectSave: projectSave
         sourceFolderDialog: sourceFolderDialog
         handoffExport: handoffExport
-        y: panel.chromeHeight
-        width: parent.width; height: 23; visible: navigation.visible
+        // R1: the menu bar owns the top row — anchored to the top with its
+        // natural height (the old absolute y:/height:23 band made quickBar
+        // paint over File/Edit). quickBar anchors below and adapts to it.
+        anchors.top: parent.top
+        width: parent.width; visible: navigation.visible
     }
     ToolBar {
         id:quickBar
@@ -2890,17 +2924,6 @@ Window {
         background: Rectangle { color:panelTheme.panel; Rectangle { anchors.bottom:parent.bottom;width:parent.width;height:1;color:panelTheme.border } }
         RowLayout {
             anchors.fill: parent; anchors.leftMargin:12;anchors.rightMargin:12;spacing:5
-            RowLayout {
-                visible:panel.tool==="Knife";spacing:4
-                ComboBox { model:["2-point","Bézier","Freehand"];currentIndex:model.indexOf(panel.knifeMode);onActivated:panel.knifeMode=currentText;Accessible.name:"Knife mode" }
-                CheckBox { text:"Auto-close";checked:panel.knifeClose;onToggled:panel.knifeClose=checked }
-                ComboBox { model:["None","Gap","Overlap"];currentIndex:model.indexOf(panel.knifeSpan);onActivated:panel.knifeSpan=currentText;Accessible.name:"Cut span" }
-                SpinBox { visible:panel.knifeSpan!=="None";from:1;to:500;value:panel.knifeDistance;editable:true;onValueModified:panel.knifeDistance=value;Accessible.name:"Cut span in pixels" }
-                SpinBox { visible:panel.knifeMode==="Freehand";from:0;to:30;value:panel.knifeSmooth;editable:true;onValueModified:panel.knifeSmooth=value;Accessible.name:"Freehand smoothing" }
-                ComboBox { model:["Keep outline","Outline to objects"];currentIndex:panel.knifeOutline?1:0;onActivated:panel.knifeOutline=currentIndex===1;Accessible.name:"Outline handling" }
-                StudioButton { visible:panel.knifeMode==="Bézier";enabled:panel.knifeAnchors.length>1;text:"Cut";onClicked:panel.finishKnife() }
-                Label { color:"#ddd";visible:panel.width>1250;text:panel.knifeStatus||(panel.knifeMode==="Bézier"?"Click anchors · drag tangents · Enter to cut":panel.knifeMode==="Freehand"?"Drag across objects · smoothing in px":"Drag or click two points") }
-            }
             ComboBox {
                 visible:panel.tool==="Virtual Segment Delete"
                 model:["Intersections + touches","Nodes + intersections"]
@@ -2916,7 +2939,7 @@ Window {
             }
             Rectangle {
                 // The stack also shows in the window title; only give it bar space when the bar is wide.
-                visible: panel.width>1400&&panel.tool!=="Knife"&&panel.projectStack!==""; width: Math.min(140,badge.implicitWidth+14);height:24;radius:6;color:panelTheme.button
+                visible: panel.width>1400&&panel.projectStack!==""; width: Math.min(140,badge.implicitWidth+14);height:24;radius:6;color:panelTheme.button
                 Label { id:badge;anchors.fill:parent;anchors.leftMargin:7;anchors.rightMargin:7;verticalAlignment:Text.AlignVCenter;text:panel.projectStack;elide:Text.ElideRight;color:"#c7c7c7";font.pixelSize:11 }
             }
             Rectangle {
@@ -2984,29 +3007,29 @@ Window {
                 Accessible.name: "Text box padding"
                 onActivated: if (panel.selectedShape >= 0) panel.change(panel.selectedShape, "padding", model[currentIndex])
             }
-            StudioButton { visible:panel.tool!=="Knife";text:panel.layoutMode==="Mobile app"?"Mobile edit":"Web"; active:!panel.responsivePreview; onClicked:panel.responsivePreview=false }
-            StudioButton { visible:panel.tool!=="Knife";text:"Mobile preview"; active:panel.responsivePreview; onClicked:panel.responsivePreview=true }
-            StudioButton { visible:!panel.responsivePreview&&panel.tool!=="Knife";text:"Page height";onClicked:heightDialog.open() }
-            StudioButton { visible:panel.tool!=="Knife";text:"Guides"; onClicked:guidesMenu.open()
+            StudioButton { text:panel.layoutMode==="Mobile app"?"Mobile edit":"Web"; active:!panel.responsivePreview; onClicked:panel.responsivePreview=false }
+            StudioButton { text:"Mobile preview"; active:panel.responsivePreview; onClicked:panel.responsivePreview=true }
+            StudioButton { visible:!panel.responsivePreview;text:"Page height";onClicked:heightDialog.open() }
+            StudioButton { text:"Guides"; onClicked:guidesMenu.open()
                 Menu { id:guidesMenu
                     MenuItem { text:"Column guides";checkable:true;checked:panel.showColumns;onToggled:panel.showColumns=checked }
                     MenuItem { text:"Baseline guides";checkable:true;checked:panel.showBaseline;onToggled:panel.showBaseline=checked }
                     MenuItem { text:"Wireframe mode";checkable:true;checked:panel.wireframeMode;onToggled:panel.wireframeMode=checked }
                 }
             }
-            StudioButton { visible:panel.tool!=="Knife";text:"Wireframe";active:panel.wireframeMode
+            StudioButton { text:"Wireframe";active:panel.wireframeMode
                 hint:"Toggle wireframe mode: structural outlines, labels and action badges"
                 onClicked:panel.wireframeMode=!panel.wireframeMode }
 
 
             SpinBox {
-                visible: panel.tool==="Rectangle" || panel.tool==="Angled Rectangle"
+                visible: panel.tool==="Rectangle"
                 from:0;to:240;value:panel.rectangleRadius;editable:true
                 Accessible.name:"Rectangle corner radius"; ToolTip.visible:hovered; ToolTip.text:"Corner radius in px"
                 onValueModified: panel.rectangleRadius=value
             }
             CheckBox {
-                visible: panel.tool==="Rectangle" || panel.tool==="Angled Rectangle"
+                visible: panel.tool==="Rectangle"
                 text:"Vector nodes";checked:panel.rectangleAsPath;onToggled:panel.rectangleAsPath=checked
             }
             StudioButton {text:panel.selectedShape>=0&&shapes.get(panel.selectedShape).paragraphText?"Paragraph text":"Artistic text";visible:panel.selectedShape>=0&&shapes.get(panel.selectedShape).kind==="Text"&&!shapes.get(panel.selectedShape).templateNode
@@ -3029,6 +3052,7 @@ Window {
             }
             SpinBox {visible:panel.selectedShape>=0&&shapes.get(panel.selectedShape).kind==="Ellipse"&&shapes.get(panel.selectedShape).ellipseMode!=="Ellipse";from:0;to:359;editable:true;value:visible?shapes.get(panel.selectedShape).arcStart:0;Accessible.name:"Arc start angle";onValueModified:panel.change(panel.selectedShape,"arcStart",value)}
             SpinBox {visible:panel.selectedShape>=0&&shapes.get(panel.selectedShape).kind==="Ellipse"&&shapes.get(panel.selectedShape).ellipseMode!=="Ellipse";from:-359;to:359;editable:true;value:visible?shapes.get(panel.selectedShape).arcSweep:90;Accessible.name:"Arc sweep angle";onValueModified:panel.change(panel.selectedShape,"arcSweep",value)}
+            SpinBox {visible:panel.selectedShape>=0&&shapes.get(panel.selectedShape).kind==="Polygon";from:3;to:24;editable:true;value:visible?shapes.get(panel.selectedShape).sides:5;Accessible.name:"Polygon sides";onValueModified:panel.change(panel.selectedShape,"sides",value)}
             StudioButton {
                 text:"Straighten";hint:"Reset the selected text to a straight baseline"
                 visible:panel.tool==="Shape"&&panel.selectedShape>=0&&shapes.get(panel.selectedShape).kind==="Text"
@@ -3087,16 +3111,26 @@ Window {
         width:29; padding:2
         anchors.top:documentBar.bottom; anchors.bottom:navigation.top
         background:Rectangle {color:panelTheme.panel;Rectangle{anchors.right:parent.right;width:1;height:parent.height;color:panelTheme.border}}
-        contentItem:ScrollView {
-            contentWidth:availableWidth;ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
+        // R2 pagination state: one clamped offset in [0, railMax]; the
+        // step/clamp math lives in toolrail_pager.js (Pager.*) and is node-tested.
+        property real railOffset:0
+        readonly property real railMax:Pager.maxOffset(railCol.height,railView.height)
+        function railStep(dir){railOffset=Pager.stepOffset(railOffset,railMax,railView.height,dir)}
+        onRailMaxChanged:{railOffset=Pager.clampOffset(railOffset,railMax)}
+        contentItem:Item {
+            id:railView
+            clip:true
             Column {
+                id:railCol
                 width:24;spacing:2
+                y:-toolbox.railOffset
+                Behavior on y{NumberAnimation{duration:150}}
                 Repeater {
                     model:[
                         [["Select"],["Shape"],["Frame","Section","Design Section"],["Section","Frame","Design Section"],["Design Section","Frame","Section"]],
-                        [["Rectangle","Angled Rectangle"],["Angled Rectangle","Rectangle"],["Ellipse","Angled Ellipse"],["Angled Ellipse","Ellipse"],["Polygon","Star"],["Star","Polygon"]],
-                        [["Curve","Pen","Freehand"],["Pen","Curve","Freehand"],["Freehand","Pen","Curve"]],
-                        [["Knife","Crop","Eraser"],["Virtual Segment Delete"],["Crop","Knife","Eraser"],["Eraser","Knife","Crop"]],
+                        [["Rectangle"],["Ellipse"],["Polygon"]],
+                        [["Pen"]],
+                        [["Virtual Segment Delete"],["Crop","Eraser"],["Eraser","Crop"]],
                         [["Text"],["Zoom","Hand"],["Hand","Zoom"]]
                     ]
                     delegate:Column {
@@ -3115,12 +3149,36 @@ Window {
                         Rectangle { width:20;height:1;anchors.horizontalCenter:parent.horizontalCenter;color:panelTheme.border }
                     }
                 }
-
+            }
+            // ▲ at the rail's top edge — returns once the list is stepped away
+            // from the top; clicking steps back up one viewport page.
+            Label {
+                objectName:"toolRailPageUp"
+                anchors.top:parent.top;anchors.horizontalCenter:parent.horizontalCenter
+                width:22;height:16;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter
+                font.pixelSize:9;color:panelTheme.fg_bright
+                background:Rectangle{color:panelTheme.panel;opacity:0.92}
+                text:"▲"
+                visible:Pager.canPageUp(toolbox.railOffset)
+                MouseArea{anchors.fill:parent;onClicked:toolbox.railStep(-1)}
+            }
+            // ▼ at the rail's bottom edge — visible only while content
+            // overflows below; clicking steps down one viewport page.
+            Label {
+                objectName:"toolRailPageDown"
+                anchors.bottom:parent.bottom;anchors.horizontalCenter:parent.horizontalCenter
+                width:22;height:16;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter
+                font.pixelSize:9;color:panelTheme.fg_bright
+                background:Rectangle{color:panelTheme.panel;opacity:0.92}
+                text:"▼"
+                visible:Pager.canPageDown(toolbox.railOffset,toolbox.railMax)
+                MouseArea{anchors.fill:parent;onClicked:toolbox.railStep(1)}
             }
         }
     }
     TemplatesDock {
         id:templatesDock
+        objectName:"templatesDock"
         width:188; visible:navigation.visible&&panel.templatesOpen
         anchors.left:toolbox.right;anchors.top:documentBar.bottom;anchors.bottom:navigation.top
         onInsertTemplate:function(key){panel.addTemplate(key,-1,-1)}

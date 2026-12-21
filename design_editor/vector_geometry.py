@@ -46,3 +46,52 @@ def svg_path(vector):
     if vector['closed']:
         commands.append('Z')
     return ' '.join(commands)
+
+
+def read_notches(notches):
+    """Parsed per-edge notch fractions (R7), each clamped to [0, 0.45]."""
+    if not notches:
+        return []
+    try:
+        raw = json.loads(notches)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for value in raw:
+        try:
+            fraction = float(value)
+        except (TypeError, ValueError):
+            out.append(0.0)
+            continue
+        out.append(min(0.45, max(0.0, fraction)) if math.isfinite(fraction) else 0.0)
+    return out
+
+
+def polygon_points(sides, notches=''):
+    """Percent-space polygon points ``[(x, y), ...]`` (R7 side count + notches).
+
+    Absent / empty / all-zero notches return the regular n-gon computed by
+    the exact pre-notch expression ``50+50*sin(i*tau/n)`` so existing export
+    output stays byte-identical. A positive notch t inserts an extra vertex
+    at the edge midpoint pulled t of the way toward the center (50, 50);
+    sides are clamped to [3, 24] as before.
+    """
+    count = max(3, min(24, int(float(sides))))
+    points = [(50 + 50 * math.sin(i * math.tau / count),
+               50 - 50 * math.cos(i * math.tau / count))
+              for i in range(count)]
+    fractions = read_notches(notches)
+    if not any(t > 0 for t in fractions[:count]):
+        return points
+    out = []
+    for edge in range(count):
+        out.append(points[edge])
+        t = fractions[edge] if edge < len(fractions) else 0.0
+        if t > 0:
+            nxt = points[(edge + 1) % count]
+            mx = (points[edge][0] + nxt[0]) / 2
+            my = (points[edge][1] + nxt[1]) / 2
+            out.append((mx + (50 - mx) * t, my + (50 - my) * t))
+    return out

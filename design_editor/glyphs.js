@@ -1,6 +1,6 @@
 // 24-unit outline glyphs for Design's tool rail and panel controls.
 // Standard icons are vendored from Lucide (ISC/MIT; see assets/LUCIDE-LICENSE.txt).
-// Angled shapes, knife, segment delete, mirrors, bold and warning are custom variants.
+// Segment delete, mirrors, bold and warning are custom variants.
 // No network is used at runtime; VectorGlyph scales these paths to any DPI.
 .pragma library
 var symbols = {
@@ -13,10 +13,7 @@ var symbols = {
   "rectangle": "M4 5 H20 A2 2 0 0 1 22 7 V17 A2 2 0 0 1 20 19 H4 A2 2 0 0 1 2 17 V7 A2 2 0 0 1 4 5 Z",
   "ellipse": "M2 12 A10 10 0 1 0 22 12 A10 10 0 1 0 2 12 Z",
   "polygon": "M10.83 2.38a2 2 0 0 1 2.34 0l8 5.74a2 2 0 0 1 .73 2.25l-3.04 9.26a2 2 0 0 1-1.9 1.37H7.04a2 2 0 0 1-1.9-1.37L2.1 10.37a2 2 0 0 1 .73-2.25z",
-  "star": "M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.12 2.12 0 0 0 1.597-1.16z",
-  "curve": "M17 5 A2 2 0 1 0 21 5 A2 2 0 1 0 17 5 Z M3 19 A2 2 0 1 0 7 19 A2 2 0 1 0 3 19 Z M5 17A12 12 0 0 1 17 5",
   "pen": "M18 13 l-.654-4.736a4 4 0 0 0-2.756-3.266l-9.163-2.9a2 2 0 0 0-2.017.493l-.82.819a2 2 0 0 0-.492 2.017l2.9 9.163a4 4 0 0 0 3.266 2.756L13 18 M18.648 12.352a1.205 1.205 0 0 1 1.704 0l1.296 1.296a1.205 1.205 0 0 1 0 1.704l-6.296 6.296a1.205 1.205 0 0 1-1.704 0l-1.296-1.296a1.205 1.205 0 0 1 0-1.704z M3 3 l6.586 6.586 M9 11 A2 2 0 1 0 13 11 A2 2 0 1 0 9 11 Z",
-  "freehand": "M13 21h8 M15 5 l4 4 M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z",
   "crop": "M6 2v14a2 2 0 0 0 2 2h14 M18 22V8a2 2 0 0 0-2-2H2",
   "eraser": "M21 21H8a2 2 0 0 1-1.42-.587l-3.994-3.999a2 2 0 0 1 0-2.828l10-10a2 2 0 0 1 2.829 0l5.999 6a2 2 0 0 1 0 2.828L12.834 21 M5.082 11.09 l8.828 8.828",
   "text": "M12 4v16 M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2 M9 20h6",
@@ -63,9 +60,6 @@ var symbols = {
   "info": "M2 12 A10 10 0 1 0 22 12 A10 10 0 1 0 2 12 Z M12 16v-4 M12 8h.01",
   "corner-down-right": "M15 10 l5 5-5 5 M4 4v7a4 4 0 0 0 4 4h12",
   "fit": "M3 7V5a2 2 0 0 1 2-2h2 M17 3h2a2 2 0 0 1 2 2v2 M21 17v2a2 2 0 0 1-2 2h-2 M7 21H5a2 2 0 0 1-2-2v-2 M7 8h8 M7 12h10 M7 16h6",
-  "angled-rectangle": "M4 10.5 15.5 4 20 12.5 8.5 19Z",
-  "angled-ellipse": "M19.8 6.2c2.2 2.2.6 7.4-3.6 11.6S6.8 22 4.6 19.8s-.6-7.4 3.6-11.6 9.4-4.2 11.6-2Z",
-  "knife": "M4 20 8 16 18 6 21 3 18 2 8 12 4 16Z M8 12 12 16 M16 8 18 10",
   "virtual-segment-delete": "M4 8V4h4 M16 4h4v4 M20 16v4h-4 M8 20H4v-4 M7 17 17 7 M8 8l3 3 M13 13l3 3",
   "mirror-horizontal": "M12 3v3m0 3v3m0 3v3m0 3v1 M3 18V6l6 12Z M21 18V6l-6 12Z",
   "mirror-vertical": "M3 12h3m3 0h3m3 0h3m3 0h1 M6 3h12L6 9Z M6 21h12L6 15Z",

@@ -18,5 +18,6 @@ function copy(o) {
     for(const pair of twinKeys)n[pair[0]]=isRecord(o[pair[0]])?cloneRecord(o[pair[0]]):{};
     if(n.uiType==="nav-logo"&&n.family==="Georgia, serif")n.family="sans-serif";
     if(n.kind==="Path" && !n.vector)n.vector=JSON.stringify(Vector.read(n));
+    n.notches=o.notches===undefined?"":o.notches;
     return n;
 }

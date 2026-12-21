@@ -263,7 +263,7 @@
    },
    {
     "uid": "star",
-    "kind": "Star",
+    "kind": "Polygon",
     "label": "star",
     "caption": "",
     "sx": 0.5,
@@ -313,7 +313,7 @@
    },
    {
     "uid": "curve",
-    "kind": "Curve",
+    "kind": "Path",
     "label": "curve",
     "caption": "",
     "sx": 0.8,
@@ -773,7 +773,7 @@
    },
    {
     "uid": "star",
-    "kind": "Star",
+    "kind": "Polygon",
     "label": "star",
     "caption": "",
     "sx": 0.5,
@@ -823,7 +823,7 @@
    },
    {
     "uid": "curve",
-    "kind": "Curve",
+    "kind": "Path",
     "label": "curve",
     "caption": "",
     "sx": 0.8,

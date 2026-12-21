@@ -33,6 +33,55 @@ function commands(v) {
     }
     if(v.closed)result.push(['Z']);return result;
 }
+// R7 (Step 20): polygon side notches. `notches` is a JSON string of per-edge
+// indentation fractions (the edge midpoint pulled that far toward the center);
+// absent/empty/all-zero renders the regular n-gon, byte-identical to the
+// pre-notch builder. Each fraction is clamped to [0, 0.45] — the old star
+// inset ceiling, which cannot cross an edge at n >= 3.
+function readNotches(o) {
+    var raw=[];
+    if(o.notches){try{raw=JSON.parse(o.notches);}catch(e){raw=[];}}
+    if(!Array.isArray(raw))raw=[];
+    var t=[];
+    for(var i=0;i<raw.length;i++){
+        var v=Number(raw[i]);
+        t.push(isFinite(v)?Math.min(.45,Math.max(0,v)):0);
+    }
+    return t;
+}
+
+// Regular n-gon vertices in local [0,1] space, apex at the top — the exact
+// expression the pre-notch Polygon branch used (kept for byte identity).
+function polygonVertices(count) {
+    var v=[];
+    for(var i=0;i<count;i++){
+        var a=i*2*Math.PI/count-Math.PI/2;
+        v.push(node(.5+.5*Math.cos(a),.5+.5*Math.sin(a)));
+    }
+    return v;
+}
+
+// Un-notched midpoint of every edge (local space) — the R7 handle anchors.
+function polygonMidpoints(o) {
+    var v=polygonVertices(o.sides),m=[];
+    for(var e=0;e<v.length;e++){
+        var p=v[e],q=v[(e+1)%v.length];
+        m.push([(p.x+q.x)/2,(p.y+q.y)/2]);
+    }
+    return m;
+}
+
+// Handle position per edge: the midpoint pulled toward the center by that
+// edge's current notch (0 = the midpoint itself).
+function polygonHandles(o) {
+    var m=polygonMidpoints(o),t=readNotches(o),out=[];
+    for(var e=0;e<m.length;e++){
+        var d=t[e]||0;
+        out.push([m[e][0]+(.5-m[e][0])*d,m[e][1]+(.5-m[e][1])*d]);
+    }
+    return out;
+}
+
 function convert(o,w,h) {
     if(o.kind==='Path')return read(o);
     var k=.5522847498307936,n=[];
@@ -40,17 +89,26 @@ function convert(o,w,h) {
         if(o.ellipseMode==='Arc'||o.ellipseMode==='Pie')return ellipseSector(o.arcStart,o.arcSweep,o.ellipseMode==='Pie');
         var r=k/2;
         n=[node(.5,0,.5-r,0,.5+r,0,'symmetrical'),node(1,.5,1,.5-r,1,.5+r,'symmetrical'),node(.5,1,.5+r,1,.5-r,1,'symmetrical'),node(0,.5,0,.5+r,0,.5-r,'symmetrical')];
-    } else if(o.kind==='Polygon'||o.kind==='Star'){
-        var count=o.kind==='Star'?2*o.sides:o.sides;
-        for(var i=0;i<count;i++){var a=i*2*Math.PI/count-Math.PI/2,s=o.kind==='Star'&&i%2?.45:1;n.push(node(.5+.5*s*Math.cos(a),.5+.5*s*Math.sin(a)));}
-    } else if(o.kind==='Curve') {
-        var c=o.curve/100;n=[node(0,1,undefined,undefined,c,0),node(1,1,1-c,0)];
+    } else if(o.kind==='Polygon'){
+        var count=o.sides;
+        var verts=polygonVertices(count),t=readNotches(o),notched=false;
+        for(var e=0;e<count;e++)if(t[e]>0){notched=true;break;}
+        if(!notched)n=verts;
+        else for(var e=0;e<count;e++){
+            n.push(verts[e]);
+            var d=t[e];
+            if(d>0){
+                var next=verts[(e+1)%count];
+                var mx=(verts[e].x+next.x)/2,my=(verts[e].y+next.y)/2;
+                n.push(node(mx+(.5-mx)*d,my+(.5-my)*d));
+            }
+        }
     } else {
         var radius=Math.min(o.corner,Math.min(w,h)/2),x=radius/w,y=radius/h;
         if(!radius)n=[node(0,0),node(1,0),node(1,1),node(0,1)];
         else n=[node(x,0,x*(1-k),0),node(1-x,0,undefined,undefined,1-x*(1-k),0),node(1,y,1,y*(1-k)),node(1,1-y,undefined,undefined,1,1-y*(1-k)),node(1-x,1,1-x*(1-k),1),node(x,1,undefined,undefined,x*(1-k),1),node(0,1-y,0,1-y*(1-k)),node(0,y,undefined,undefined,0,y*(1-k))];
     }
-    return {closed:o.kind!=='Curve',nodes:n};
+    return {closed:true,nodes:n};
 }
 
 // Parametric rectangles share one radius across all four corners.

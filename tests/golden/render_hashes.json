@@ -219,12 +219,12 @@
  "template:wire-footer@1440|router": "d84f2d5c5b2395bc",
  "template:wire-footer@390|files": "16199d0989360357",
  "template:wire-footer@390|router": "c7e35ac38c76e5f0",
- "coverage:p1|canvas|files": "2cec1252bd04acb5",
- "coverage:p1|canvas|router": "8809bb96ebe4b819",
- "coverage:p1|flow|files": "ad9fcd4cb0578a24",
- "coverage:p1|flow|router": "de2c69596240bf99",
- "coverage:p2|canvas|files": "7559394a326fb4c9",
- "coverage:p2|canvas|router": "7ad2fb38850f5de6",
- "coverage:p2|flow|files": "7519caac81b17a63",
- "coverage:p2|flow|router": "5d643523ab41c599"
+ "coverage:p1|canvas|files": "170413fb8e757e46",
+ "coverage:p1|canvas|router": "1545dfd9572fc46f",
+ "coverage:p1|flow|files": "f4700f7207d9ac14",
+ "coverage:p1|flow|router": "a7255003fcc8f356",
+ "coverage:p2|canvas|files": "167c4a96787c6535",
+ "coverage:p2|canvas|router": "895e397ae3197034",
+ "coverage:p2|flow|files": "8cde9d9ade3cd8b6",
+ "coverage:p2|flow|router": "68c99120f6cc67fc"
 }

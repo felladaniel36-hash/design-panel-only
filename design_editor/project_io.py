@@ -22,6 +22,7 @@ import copy
 import json
 import math
 import os
+import sys
 import tempfile
 from pathlib import Path
 
@@ -423,6 +424,75 @@ def _validate_node(node, page_id):
 
 
 
+def _curve_vector(node):
+    """Normalized closed path equivalent of the legacy plain Curve shape.
+
+    Reproduces the exact geometry the removed ``Curve`` kind rendered from
+    its ``curve`` bulge prop (0..100, default 50): anchors at the bottom
+    corners with cubic handles reaching toward the top edge, closed with a
+    bottom chord — the same ``M0 100 C c 0 100-c 0 100 100 Z`` the export
+    used to emit.
+    """
+    try:
+        c = min(100.0, max(0.0, float(node.get('curve', 50))))
+    except (TypeError, ValueError):
+        c = 50.0
+    frac = c / 100.0
+    return {
+        'closed': True,
+        'nodes': [
+            {'x': 0.0, 'y': 1.0, 'incoming': None,
+             'outgoing': {'x': frac, 'y': 0.0}, 'type': 'corner'},
+            {'x': 1.0, 'y': 1.0, 'incoming': {'x': 1.0 - frac, 'y': 0.0},
+             'outgoing': None, 'type': 'corner'},
+        ],
+    }
+
+
+def _node_has_geometry(node):
+    """True when the node carries real vector/points geometry.
+
+    Defaults fill ``vector``/``points`` with empty containers, so truthiness
+    of the raw field is not enough — parse and look for actual content.
+    """
+    for key in ('vector', 'points'):
+        raw = node.get(key)
+        if not raw:
+            continue
+        try:
+            data = json.loads(raw) if isinstance(raw, str) else raw
+        except (TypeError, ValueError):
+            return True  # unreadable — leave it for validation to report
+        if isinstance(data, dict) and data.get('nodes'):
+            return True
+        if isinstance(data, list) and data:
+            return True
+    return False
+
+
+def _remigrate_legacy_kind(node):
+    """Remap purged tool kinds (Star/Curve) before validation and render.
+
+    The tools were removed in Step 16, so legacy nodes must never reach the
+    deleted render branches. Star becomes Polygon (the ``sides`` prop stays
+    on the node); Curve becomes Path with its vector synthesized from the
+    ``curve`` prop — a node that already carries ``vector``/``points`` keeps
+    that geometry and only the kind flips, so no node is ever dropped. Each
+    remap prints a one-time console warning.
+    """
+    kind = node.get('kind')
+    if kind == 'Star':
+        node['kind'] = 'Polygon'
+        print(f"Node {node.get('uid', '?')}: legacy kind 'Star' remapped to 'Polygon'",
+              file=sys.stderr)
+    elif kind == 'Curve':
+        node['kind'] = 'Path'
+        if not _node_has_geometry(node):
+            node['vector'] = json.dumps(_curve_vector(node))
+        print(f"Node {node.get('uid', '?')}: legacy kind 'Curve' remapped to 'Path'",
+              file=sys.stderr)
+
+
 def validate(doc, base=None):
     """Validate the canonical envelope; return asset warnings (non-fatal).
 
@@ -447,6 +517,7 @@ def validate(doc, base=None):
         seen = set()
         nodes_by_uid = {}
         for node in page['nodes']:
+            _remigrate_legacy_kind(node)
             _validate_node(node, page['id'])
             if node['uid'] in seen:
                 raise ProjectIOError(f"Page {page['id']}: duplicate node id {node['uid']}")
