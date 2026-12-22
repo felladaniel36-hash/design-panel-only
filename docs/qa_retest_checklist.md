@@ -5,11 +5,11 @@ retest steps from that step's report, pass criteria, and the fixing commit.
 The phase runs commit-only (never pushed). Run the battery first; retest only
 on a green battery.
 
-## Battery (expected counts: 337 / 67 / silent / 124)
+## Battery (expected counts: 342 / 67 / silent / 124)
 
 ```bash
 python -m pyflakes design_editor tests scripts     # expect: silent, exit 0
-python -m pytest tests/                            # expect: 337 passed
+python -m pytest tests/                            # expect: 342 passed
 node --test tests/js/                              # expect: 67 pass, 0 fail
 timeout 10 env QT_QPA_PLATFORM=offscreen ./start.sh > /tmp/start.log 2>&1; echo $?
                                                    # expect: 124, no QML errors/warnings in /tmp/start.log
@@ -122,11 +122,15 @@ git diff --stat && git status --short              # expect: in-scope files only
 
 ## R6 — Pointerup zero-delta acceptance + drag threshold
 
-- **Fixed in:** `b26d212` (Step 18)
+- **Fixed in:** `b26d212` (Step 18); Text click restored by Step 24
 - **What was fixed:** ungated creators (Ellipse, Polygon, …) now create only
   after the 3 px drag threshold is crossed — a plain click leaves no
   degenerate 0.001 node or undo entry; the angled-Rectangle stage-2 tiny
-  click no longer sticks.
+  click no longer sticks. **Wording split (Step 24):** the 3 px threshold
+  applies to **shapes only**; **Text click creates text** (auto-width node
+  at the point), and a Text drag ≥3 px creates a sized box — both without
+  undo-entry anomalies (record only on a persisted finish; an empty
+  untyped session discards without recording).
 - **Retest:**
   1. Ellipse tool → single click (no drag) → nothing created, no undo entry.
   2. Drag less than the 3 px threshold, release → nothing created.
@@ -135,12 +139,20 @@ git diff --stat && git status --short              # expect: in-scope files only
      unchanged).
   5. Angled Rectangle: reach stage 2, then tiny-click → the next press works
      (no stuck stage, Escape not required).
-  6. Text tool click on empty canvas → spawn still threshold-gated.
-- **Pass criteria:** click = no node; threshold crossing creates; no stuck
-  angled stage; R6 tests in `test_step18_guards.py`
-  (`…armed_not_fired_on_press`, `…only_after_threshold_crossing`,
-  `…spawn_is_threshold_gated`, `…stage2_path_is_unreachable`) green; smoke
-  green.
+  6. **Shapes:** click on empty canvas → nothing created (unchanged).
+     **Text:** click on empty canvas → an auto-width text node appears at
+     the point (edit session opens); type + switch tool → text persists
+     with exactly one undo entry; Text drag ≥3 px → sized box (not
+     auto-width); leaving either untyped discards it with **no** undo
+     entry.
+- **Pass criteria:** shapes: click = no node, threshold crossing creates;
+  Text: click creates, drag creates a sized box, undo behaves (one entry
+  in, one entry out); no stuck angled stage; R6 tests in
+  `test_step18_guards.py` (`…armed_not_fired_on_press`,
+  `…only_after_threshold_crossing`, `…spawn_is_threshold_gated` — now also
+  boots the behavioral pins — and `…stage2_path_is_unreachable`) plus
+  `test_step24_regressions.py::test_text_click_spawns_and_drag_creates_sized_box`
+  green; smoke green.
 
 ## R7 — Polygon inward midpoint handles + side count
 
@@ -241,3 +253,55 @@ git diff --stat && git status --short              # expect: in-scope files only
   `tests/js/crop_bounds.test.js` (8), `test_step21_guards.py` (10) and
   `test_r4_r10_chrome.py` (4 — the R10 pair must fail on the pre-fix tree)
   green; goldens/fixtures untouched.
+
+## Step 24 — Regression fixes (VSD query slot, Crop selection wipe, Text click)
+
+- **Fixed in:** this commit (Step 24, tools phase)
+- **What was fixed:**
+  1. **VSD query dead (every hover):** Step 16's knife deletion also removed
+     `segments`' own `@Slot(str, str, result=str)` line, leaving knife's
+     1-arg `@Slot(str, result=str)` above `def segments(self, scene,
+     gesture)` — QML's 2-arg call raised `TypeError: CanvasController
+     .segments() missing 1 required positional argument: 'gesture'` on every
+     query. Decorator restored (plus a full decorator-arity audit — no other
+     mismatch found).
+  2. **Crop dead after a Text session:** the empty-Text discard branch of
+     `finishTextEdit` reassigned `selectedShape=-1` unconditionally after
+     `restore()` (which also wipes the selection), so text-drag → reselect →
+     switch to Crop left no selection: no crop frame, crop drag no-op. The
+     discard now keeps the user's live selection unless the discarded text
+     node is part of it, and never leaves a dangling index.
+  3. **Text click:** restored click-to-create (auto-width at the point);
+     shapes keep the 3 px drag threshold (see R6 wording split above).
+- **QA environment note (pre-existing):** a project whose `mode` is empty
+  leaves `layoutMode=""`, which hides the `navigation` ToolBar — and that
+  binding gates the **entire** canvas (pointer, menu/quick/property bars,
+  toolbox). If *everything* is dead (not just Text/Crop/VSD), check the
+  project mode first; this gate is unchanged since `93c6cb4`.
+- **Retest (VSD hover-highlight):**
+  1. Draw two shapes that **cross each other** (VSD trims segments bounded
+     by intersections — a single lone closed shape has no trim candidates
+     and correctly previews nothing unless Nodes/between-nodes mode is on).
+  2. Pick Virtual Segment Delete → move the cursor onto a crossing edge →
+     the trimmed-segment preview path highlights under the cursor with no
+     console `TypeError` (pre-fix: every hover logged the segments arity
+     error and no preview ever appeared).
+  3. Drag across an edge → region preview shows the candidate segments;
+     release → the segment is removed and undo restores it.
+- **Retest (Crop after Text-session — Sequence A):**
+  1. Draw a pill (or any shape), select it.
+  2. Text tool → drag a text box on empty canvas → **do not type**.
+  3. Click the pill again to reselect it (selection = pill).
+  4. Switch to Crop → **the crop frame appears immediately** (selection
+     survived the empty-text discard), selectedShape still points at the
+     pill.
+  5. Drag a crop box → `pendingCrop` set, frame follows, apply works.
+     Pre-fix: no frame and the crop drag did nothing.
+  6. Variant (Sequence B): with the *text node itself* selected, switch
+     tools → the empty text is discarded and the selection clears cleanly
+     (no dangling index); with pill+text selected, the pill stays selected.
+- **Pass criteria:** zero TypeErrors on VSD hover, preview appears at
+  crossings; Sequence A keeps selection + frame + pendingCrop; Text click
+  creates / drag creates a sized box / no undo anomalies;
+  `test_step24_regressions.py` (5) and the updated R6 test green; battery
+  342 / 67 / silent / 124; goldens/fixtures untouched.

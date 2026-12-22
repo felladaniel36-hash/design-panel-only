@@ -2,10 +2,12 @@
 
 R5: the drag branch and the template clamp must consume Footprint.* (fails if
 either falls back to axis-aligned math). R6: the generic creator must be armed
-at press and spawned only after the shared drag threshold is crossed; the Text
-empty-canvas spawn must be threshold-gated; the angled stage-2 path must stay
-unreachable (press always called with angled=false). The Step-16 model-array
-assert lives in tests/test_tool_removal.py and stays untouched.
+at press and spawned only after the shared drag threshold is crossed; shapes
+stay threshold-gated while Text click restores click-to-create (Step 24 —
+click = auto-width, drag ≥3 px = sized box, no undo anomalies); the angled
+stage-2 path must stay unreachable (press always called with angled=false).
+The Step-16 model-array assert lives in tests/test_tool_removal.py and stays
+untouched.
 """
 import re
 from pathlib import Path
@@ -73,12 +75,35 @@ def test_r6_creation_happens_only_after_threshold_crossing():
     assert 'zoom>3' not in block and 'zoom>=3' not in block  # threshold not duplicated
 
 
-def test_r6_text_empty_canvas_spawn_is_threshold_gated():
-    """Text release creates only when moved; click-insert into a frame host stays."""
-    release = _slice(_panel(), 'onReleased: function(mouse) {', 'onCanceled:')
-    assert 'else if(moved)panel.newText(startX,startY,activeBox)' in release
-    assert 'else panel.newText(startX,startY,activeBox)' not in release
-    assert 'else if(!moved&&textHost>=0)' in release  # deliberate hit-gated insert
+def test_r6_text_empty_canvas_spawn_is_threshold_gated(qapp):
+    """Shapes stay threshold-gated (press arms, move spawns past 3 px);
+    Text empty-canvas spawn is click-or-drag (Step 24 restored click-to-
+    create — auto-width on click, sized box on drag ≥3 px), and both paths
+    must leave no undo-entry anomaly. Behavioral pins boot the panel via
+    the shared helper in tests/test_step24_regressions.py."""
+    src = _panel()
+    # Shapes: armed at press, spawned only in the threshold move arm.
+    press = _slice(src, 'onPressed: function(mouse) {',
+                   'onPositionChanged: function(mouse) {')
+    assert 'pendingCreate=false' in press
+    assert 'pendingCreate=true' in press
+    assert 'shapes.append' not in press
+    move = _slice(src, 'onPositionChanged: function(mouse) {',
+                  'readonly property var draft')
+    block = _slice(move, 'if(moved&&pendingCreate){',
+                   'const i=panel.selectedShape')
+    assert 'shapes.append' in block
+    assert 'zoom>3' not in block and 'zoom>=3' not in block
+    # Text: click restores spawn; the host insert branch stays hit-gated.
+    release = _slice(src, 'onReleased: function(mouse) {', 'onCanceled:')
+    assert 'else panel.newText(startX,startY,activeBox)' in release
+    assert 'else if(moved)panel.newText' not in release
+    assert 'else if(!moved&&textHost>=0)' in release
+    # Behavioral: click spawns (autoText), drag ≥3 px creates a sized box,
+    # record happens exactly once on a persisted finish, discard records
+    # nothing (no phantom undo entries).
+    from test_step24_regressions import text_click_drag_behavior
+    text_click_drag_behavior(qapp)
 
 
 def test_r6_angled_stage2_path_is_unreachable():

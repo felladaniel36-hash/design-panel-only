@@ -34,7 +34,7 @@ class CanvasController(QObject):
         data = json.loads(payload)
         return json.dumps(self.tool.order(data['nodes'], data['ids'], action))
 
-    @Slot(str, result=str)
+    @Slot(str, str, result=str)
     def segments(self, scene, gesture):
         from .segment_tool import SegmentScene
         if getattr(self, '_segment_source', None) != scene:

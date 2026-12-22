@@ -555,7 +555,21 @@ Window {
         const uid=editingTextUid,before=textEditBefore,i=layerIndex(uid)
         const discard=cancel||(newTextSession&&i>=0&&!String(shapes.get(i).caption||"").trim())
         editingTextUid="";textEditBefore="";newTextSession=false;textSelectAll=false;textCaretStart=null;textCaretEnd=null
-        if(discard&&before){restore(JSON.parse(before),false);selectedShape=layerIndex(uid);selection=selectedShape<0?[]:[selectedShape]}
+        if(discard&&before){
+            // Step 24: restore() wipes the selection — keep the user's live
+            // selection unless the discarded text node is part of it, and
+            // never leave a dangling index behind.
+            const priorShape=selectedShape, priorSel=selection.slice()
+            const wasCurrent=priorShape===i||priorSel.indexOf(i)>=0
+            restore(JSON.parse(before),false)
+            if(wasCurrent){
+                selection=priorSel.filter(function(s){return s!==i&&s>=0&&s<shapes.count})
+                selectedShape=selection.indexOf(priorShape)>=0?priorShape:(selection.length?selection[selection.length-1]:-1)
+            }else{
+                selection=priorSel.filter(function(s){return s>=0&&s<shapes.count})
+                selectedShape=priorShape>=0&&priorShape<shapes.count?priorShape:-1
+            }
+        }
         else if(before)record(before)
     }
     function newText(x,y,box,host){
@@ -1974,7 +1988,7 @@ Window {
                         } else if(tool==="Text") {
                             if(textTarget>=0)panel.beginTextEdit(textTarget,false,Qt.point(startX*width,startY*height),moved?Qt.point(mouse.x,mouse.y):null)
                             else if(!moved&&textHost>=0){const box=panel.shapeTextFrame(textHost);panel.newText(startX,startY,box,box?box.host:"")}
-                            else if(moved)panel.newText(startX,startY,activeBox) // R6: empty-canvas spawn only past the drag threshold
+                            else panel.newText(startX,startY,activeBox) // Step 24: click spawns auto-width text; a drag passes its box in activeBox
                             activeBox=null;return
                         } else if(tool==="Shape" && shapeMode==="text-curve") {
                             if(moved&&shapeTextTracking)panel.fitPointText(shapeIndex)
