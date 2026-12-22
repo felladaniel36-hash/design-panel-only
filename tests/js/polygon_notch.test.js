@@ -34,9 +34,13 @@ test('one positive notch inserts exactly one indented vertex', () => {
   for (let i = 2; i < 7; i++) assert.equal(v.nodes[i].x, base[i - 1].x);
 });
 
-test('readNotches clamps to [0, 0.45] and tolerates bad input', () => {
+// Step-25 owner override: Step 20's conservative 0.45 read-clamp is
+// superseded by the no-hard-stop spec — readNotches clamps to [0, 0.99] so
+// stored == rendered everywhere and the grip rides the rendered geometry.
+test('readNotches clamps to [0, 0.99] and tolerates bad input', () => {
   assert.deepEqual(plainArr(V.readNotches({ notches: '[0.9,-1,0.2]' })),
-                   [0.45, 0, 0.2]);
+                   [0.9, 0, 0.2]);
+  assert.deepEqual(plainArr(V.readNotches({ notches: '[2]' })), [0.99]);
   assert.deepEqual(plainArr(V.readNotches({ notches: 'garbage' })), []);
   assert.deepEqual(plainArr(V.readNotches({})), []);
   assert.deepEqual(plainArr(V.readNotches({ notches: '{"a":1}' })), []);
@@ -69,4 +73,24 @@ test('polygonHandles: zero notch sits on the midpoint, positive pulls inward', (
   assert.ok(d0 < d1);
   // other edges untouched
   assert.deepEqual(notched.slice(1), mid.slice(1));
+});
+
+// Fix 0 (Step 25): the grip (Panel.qml: mid + (center - mid) * notchT, with
+// notchT = the stored max entry) must sit exactly on the rendered notch
+// vertex at every t the drag can produce — no more 0.45 render ceiling.
+test('grip position == rendered notch vertex at t = 0.5 / 0.7 / 0.95', () => {
+  for (const t of [0.5, 0.7, 0.95]) {
+    const notches = `[${t},0,0,0,0,0]`;
+    const mid = plainArr(V.polygonMidpoints({ sides: 6, notches: '' }));
+    // grip formula from Panel.qml notchGrip (unit space, center = 0.5,0.5)
+    const grip = [mid[0][0] + (0.5 - mid[0][0]) * t,
+                  mid[0][1] + (0.5 - mid[0][1]) * t];
+    // rendered handle (polygonHandles) and rendered vertex (convert) agree
+    const handle = plainArr(V.polygonHandles({ sides: 6, notches }))[0];
+    assert.ok(Math.abs(handle[0] - grip[0]) < 1e-12, `t=${t} handle x`);
+    assert.ok(Math.abs(handle[1] - grip[1]) < 1e-12, `t=${t} handle y`);
+    const rendered = plain(6, notches).nodes[1];
+    assert.ok(Math.abs(rendered.x - grip[0]) < 1e-12, `t=${t} render x`);
+    assert.ok(Math.abs(rendered.y - grip[1]) < 1e-12, `t=${t} render y`);
+  }
 });

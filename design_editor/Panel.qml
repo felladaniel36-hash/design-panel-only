@@ -1211,7 +1211,9 @@ Window {
     property var penHover: null
     function addPath(points, closed, source) {
         if(points.length<2)return
-        const node=source || Tools.copy({sx:0,sy:0,sw:0,sh:0,kind:"Path",tint:ink.toString(),caption:"",padding:0})
+        // B5 (Step 26): pen-built paths force curve:0 — the Shape-tool curve
+        // default stays in tools.js; only this pen entry point opts out.
+        const node=source || Tools.copy({sx:0,sy:0,sw:0,sh:0,kind:"Path",curve:0,tint:ink.toString(),caption:"",padding:0})
         Object.assign(node,Gesture.path(points,closed),{kind:"Path",uid:"node-"+(++serial),label:"Path"})
         node.vector=""; shapes.append(Tools.copy(node)); selectedShape=shapes.count-1;fitVectorBox(selectedShape)
     }
@@ -1438,6 +1440,12 @@ Window {
                         readonly property real curveFrame:Math.max(1,canvasText.width)
                         readonly property real curveOrigin:canvasText.x+Math.max(0,curveFrame-curveSpan)*(node.alignment==="Center"?.5:node.alignment==="Right"?1:0)
                         readonly property point curveCenter:Qt.point(curveOrigin+curveSpan/2,curveBaseline+bend)
+                        // B1 (Step 27): circular-arc guide — R=(s²/4+h²)/(2|h|)
+                        // in canvas px, sweep flips with the sign of bend;
+                        // bend ~ 0 is the straight (R→∞) limit.
+                        readonly property real curveRadius:Math.abs(bend)<1e-9?0:(curveSpan*curveSpan/4+bend*bend)/(2*Math.abs(bend))
+                        readonly property int curveSweep:bend>0?0:1
+                        readonly property int curveLarge:Math.abs(bend)>curveSpan/2?1:0
                         Text {
                             id:canvasText
                             objectName: "canvas-text-"+obj.node.uid
@@ -1474,7 +1482,9 @@ Window {
                             z:6
                             VS.ShapePath {
                                 strokeColor:"#168aff";strokeWidth:1/panel.zoom;strokeStyle:VS.ShapePath.DashLine;fillColor:"transparent"
-                                PathSvg {path:"M"+obj.curveOrigin+" "+obj.curveBaseline+" Q"+obj.curveCenter.x+" "+(obj.curveBaseline+2*obj.bend)+" "+(obj.curveOrigin+obj.curveSpan)+" "+obj.curveBaseline}
+                                PathSvg {path:obj.curveRadius>0
+                                    ? "M"+obj.curveOrigin+" "+obj.curveBaseline+" A"+obj.curveRadius+" "+obj.curveRadius+" 0 "+obj.curveLarge+" "+obj.curveSweep+" "+(obj.curveOrigin+obj.curveSpan)+" "+obj.curveBaseline
+                                    : "M"+obj.curveOrigin+" "+obj.curveBaseline+" L"+(obj.curveOrigin+obj.curveSpan)+" "+obj.curveBaseline}
                             }
                             Rectangle {
                                 objectName:"text-curve-handle"
@@ -1891,7 +1901,16 @@ Window {
                     property var radiusAnchor: null
                     property point shapeTextStart:Qt.point(0,0)
                     property bool shapeTextTracking:false
-                    function localShape(x,y) { return [(x-shapeBox.sx)/shapeBox.sw,(y-shapeBox.sy)/shapeBox.sh] }
+                    // B3 (Step 26): the edit path is flip-aware — the press point
+                    // is mapped into the UNFLIPPED local space (the renderer's flip
+                    // transform mirrors it back), so handles, node grabs, drags and
+                    // add-point all land where the cursor is.
+                    function localShape(x,y) {
+                        let lx=(x-shapeBox.sx)/shapeBox.sw, ly=(y-shapeBox.sy)/shapeBox.sh
+                        if(shapeBox.flipX)lx=1-lx
+                        if(shapeBox.flipY)ly=1-ly
+                        return [lx,ly]
+                    }
                     function startShape(mouse) {
                         shapeIndex=-1; shapeMode="";shapeBox=null;radiusAnchor=null;shapeTextTracking=false
                         let overText=design.pickHits(mouse.x,mouse.y,false).find(i=>shapes.get(i).kind==="Text")
@@ -1906,15 +1925,29 @@ Window {
                             shapeTextStart=renderedObjects.itemAt(overText).mapFromItem(design,mouse.x,mouse.y)
                             return
                         }
+                        // B3 (Step 26): Shape press hit-tests the cursor first and
+                        // selects what it lands on (click-to-edit without Pick).
+                        // Press on the current selection edits it; press on empty
+                        // space with a valid selection keeps the marquee-against-
+                        // selection behaviour; without a valid selection the topmost
+                        // hit is selected exactly as before.
+                        let hit=-1
+                        for(let i=shapes.count-1;i>=0;i--){const o=shapes.get(i);if(!o.locked&&!o.hidden&&(o.kind!=="Design Section"||Math.min(Math.abs(startX-o.sx)*width,Math.abs(startX-o.sx-o.sw)*width,Math.abs(startY-o.sy)*height,Math.abs(startY-o.sy-o.sh)*height)<8/panel.zoom)&&startX>=o.sx&&startX<=o.sx+o.sw&&startY>=o.sy&&startY<=o.sy+o.sh){hit=i;break}}
                         let idx=panel.selectedShape
-                        if(idx<0 || shapes.get(idx).locked || shapes.get(idx).hidden) {
-                            idx=-1
-                            for(let i=shapes.count-1;i>=0;i--){const o=shapes.get(i);if(!o.locked&&!o.hidden&&(o.kind!=="Design Section"||Math.min(Math.abs(startX-o.sx)*width,Math.abs(startX-o.sx-o.sw)*width,Math.abs(startY-o.sy)*height,Math.abs(startY-o.sy-o.sh)*height)<8/panel.zoom)&&startX>=o.sx&&startX<=o.sx+o.sw&&startY>=o.sy&&startY<=o.sy+o.sh){idx=i;break}}
-                            if(idx<0)return
-                            panel.selectedShape=idx;panel.selection=[idx];panel.selectedNodes=[]
+                        const valid=idx>=0&&!shapes.get(idx).locked&&!shapes.get(idx).hidden
+                        if(hit>=0&&hit!==idx){
+                            idx=hit
+                            panel.selectedShape=hit;panel.selection=[hit];panel.selectedNodes=[]
+                        } else if(!valid){
+                            if(hit<0)return
+                            idx=hit
+                            panel.selectedShape=hit;panel.selection=[hit];panel.selectedNodes=[]
                         }
                         const o=Tools.copy(shapes.get(idx))
-                        if(o.angle||o.skew||o.skewY||o.flipX||o.flipY||!["Path","Rectangle","Ellipse","Polygon","Section"].includes(o.kind))return
+                        // B3 (Step 26): flipX/flipY dropped from this guard — the
+                        // edit path is flip-aware via localShape (probe-verified).
+                        // angle/skew/skewY stay guarded (out of scope, pinned).
+                        if(o.angle||o.skew||o.skewY||!["Path","Rectangle","Ellipse","Polygon","Section"].includes(o.kind))return
                         shapeBox=o;shapeIndex=idx
                         const pt=localShape(startX,startY)
                         const v=Vector.convert(o,o.sw*panel.gridSpec.w,o.sh*panel.gridSpec.h)
@@ -2005,7 +2038,13 @@ Window {
                                 shapes.set(shapeIndex,{kind:"Path",closed:v.closed,vector:JSON.stringify(v)});panel.selectedNodes=nodes
                             }
                             panel.fitVectorBox(shapeIndex)
-                        } else if(tool==="Pen") {
+                        }
+                        // B5 (Step 26): pen points are strict polylines — the
+                        // concat below stores zero handles regardless of
+                        // press→release jitter (that delta fed vector.js read()
+                        // symmetrical handles → C curves); the snapped px/py
+                        // position is kept.
+                        else if(tool==="Pen") {
                             if(panel.penPoints.length>2 && Math.hypot((startX-panel.penPoints[0][0])*width,(startY-panel.penPoints[0][1])*height)<10) panel.finishPen(true)
                             else {
                                 let px=startX,py=startY
@@ -2014,7 +2053,7 @@ Window {
                                     const snapped=AngleSnap.angleSnap(startX,startY,base[0],base[1],width,height,Math.PI/4,!!(mouse.modifiers&Qt.ShiftModifier))
                                     px=snapped[0];py=snapped[1]
                                 }
-                                panel.penPoints=panel.penPoints.concat([[px,py,ex-startX,ey-startY]])
+                                panel.penPoints=panel.penPoints.concat([[px,py,0,0]])
                             }
                         } else if(tool==="Crop" && activeBox && panel.selectedShape>=0) {
                             panel.pendingCrop=activeBox
@@ -2107,7 +2146,11 @@ Window {
                                     shapeTextTracking?shapeBox.textTracking+(p.x-shapeTextStart.x)/(12*item.unit):undefined);return
                             }
                             if(shapeMode==="round-corner") {
-                                const r=Vector.dragRectangleCorner(radiusAnchor,shapeBox.corner,shapeBox.sw*panel.gridSpec.w,shapeBox.sh*panel.gridSpec.h,dx*panel.gridSpec.w,dy*panel.gridSpec.h)
+                                // B3 (Step 26): the radius drag delta lives in the
+                                // unflipped local space — mirror it per axis.
+                                const fdx=(shapeBox.flipX?-dx:dx)*panel.gridSpec.w
+                                const fdy=(shapeBox.flipY?-dy:dy)*panel.gridSpec.h
+                                const r=Vector.dragRectangleCorner(radiusAnchor,shapeBox.corner,shapeBox.sw*panel.gridSpec.w,shapeBox.sh*panel.gridSpec.h,fdx,fdy)
                                 if(shapeBox.kind==="Path") {
                                     const rounded=Vector.convert({kind:"Rectangle",corner:r},shapeBox.sw*panel.gridSpec.w,shapeBox.sh*panel.gridSpec.h)
                                     shapes.set(shapeIndex,{corner:r,vector:JSON.stringify(rounded)})
@@ -2262,83 +2305,92 @@ Window {
                             }
                         }
                     }
-                    Repeater {
-                        model: {
-                            const revision=panel.pickRevision
-                            if(!handleDrag.box)return []
-                            const chosen=panel.selectedIndices()
-                            if(chosen.length!==1)return []
-                            const o=shapes.get(chosen[0])
-                            if(o.kind!=="Polygon")return []
-                            const item=renderedObjects.itemAt(chosen[0])
-                            if(!item)return []
-                            const mid=Vector.polygonMidpoints(o),out=[]
-                            for(let e=0;e<mid.length;e++){
-                                const p=item.mapToItem(design,mid[e][0]*item.width,mid[e][1]*item.height)
-                                out.push({x:p.x,y:p.y,edge:e})
-                            }
-                            return out
+                }
+                Repeater {
+                    model: {
+                        const revision=panel.pickRevision
+                        // B4 (Step 25): notch grips are Shape-tool-exclusive —
+                        // under Select/Pick they never render (rotation and
+                        // snapping keep their own grips inside handleDrag).
+                        if(panel.tool!=="Shape")return []
+                        const chosen=panel.selectedIndices()
+                        if(chosen.length!==1)return []
+                        const o=shapes.get(chosen[0])
+                        if(o.kind!=="Polygon")return []
+                        const item=renderedObjects.itemAt(chosen[0])
+                        if(!item)return []
+                        const mid=Vector.polygonMidpoints(o),out=[]
+                        for(let e=0;e<mid.length;e++){
+                            const p=item.mapToItem(design,mid[e][0]*item.width,mid[e][1]*item.height)
+                            out.push({x:p.x,y:p.y,edge:e})
                         }
-                        delegate: Item {
-                            id: notchGrip
-                            required property var modelData
-                            readonly property var gripItem: panel.selectedShape>=0?renderedObjects.itemAt(panel.selectedShape):null
-                            readonly property var gripCenter: gripItem?gripItem.mapToItem(design,gripItem.width/2,gripItem.height/2):null
-                            readonly property real notchT: {
-                                const o=panel.selectedShape>=0?shapes.get(panel.selectedShape):null
-                                if(!o||!o.notches)return 0
+                        return out
+                    }
+                    delegate: Item {
+                        id: notchGrip
+                        objectName:"notch-grip"
+                        required property var modelData
+                        readonly property var gripItem: panel.selectedShape>=0?renderedObjects.itemAt(panel.selectedShape):null
+                        readonly property var gripCenter: gripItem?gripItem.mapToItem(design,gripItem.width/2,gripItem.height/2):null
+                        readonly property real notchT: {
+                            // B4: grips read the MAX entry — the uniform depth.
+                            const o=panel.selectedShape>=0?shapes.get(panel.selectedShape):null
+                            if(!o||!o.notches)return 0
+                            let arr=[]
+                            try{arr=JSON.parse(o.notches)}catch(e){arr=[]}
+                            if(!(arr instanceof Array))arr=[]
+                            let m=0
+                            for(let i=0;i<arr.length;i++){const v=Number(arr[i]);if(isFinite(v)&&v>m)m=v}
+                            return Math.min(0.99,Math.max(0,m))
+                        }
+                        visible: panel.tool==="Shape"
+                        width: 8/panel.zoom; height: width
+                        x: gripCenter?modelData.x+(gripCenter.x-modelData.x)*notchT-width/2:0
+                        y: gripCenter?modelData.y+(gripCenter.y-modelData.y)*notchT-height/2:0
+                        Rectangle {
+                            anchors.fill:parent; color:"#168aff"
+                            border.color:panel.showPaper?"#0c0c0c":"#ffffff"; border.width:1/panel.zoom
+                            radius:width/2
+                        }
+                        MouseArea {
+                            anchors.fill:parent; anchors.margins:-4/panel.zoom
+                            preventStealing:true; cursorShape:Qt.SizeAllCursor
+                            property string before:""
+                            property real midX:0
+                            property real midY:0
+                            property real ctrX:0
+                            property real ctrY:0
+                            onPressed:function(m){
+                                const idx=panel.selectedShape
+                                const o=idx>=0?shapes.get(idx):null
+                                const item=idx>=0?renderedObjects.itemAt(idx):null
+                                if(!o||o.kind!=="Polygon"||o.locked||o.hidden||!item){m.accepted=false;return}
+                                before=panel.snapshot()
+                                midX=notchGrip.modelData.x;midY=notchGrip.modelData.y
+                                const c=item.mapToItem(design,item.width/2,item.height/2)
+                                ctrX=c.x;ctrY=c.y
+                            }
+                            onPositionChanged:function(m){
+                                if(!pressed)return
+                                const p=mapToItem(design,m.x,m.y)
+                                const vx=ctrX-midX,vy=ctrY-midY,den=vx*vx+vy*vy
+                                if(den<=0)return
+                                    // B4: raw projection → soft limit (1:1 to
+                                    // 0.95, then 0.1× rate to the 0.99 max).
+                                    const raw=((p.x-midX)*vx+(p.y-midY)*vy)/den
+                                    const t=Vector.notchDragT(raw)
+                                const idx=panel.selectedShape,o=shapes.get(idx)
                                 let arr=[]
-                                try{arr=JSON.parse(o.notches)}catch(e){arr=[]}
+                                if(o.notches){try{arr=JSON.parse(o.notches)}catch(e){arr=[]}}
                                 if(!(arr instanceof Array))arr=[]
-                                const v=Number(arr[modelData.edge])
-                                return isFinite(v)?Math.min(.45,Math.max(0,v)):0
+                                const count=Math.max(3,Math.min(24,Number(o.sides)||5))
+                                while(arr.length<count)arr.push(0)
+                                    // Uniform: all midpoints move together.
+                                    for(let e=0;e<arr.length;e++)arr[e]=t
+                                shapes.setProperty(idx,"notches",JSON.stringify(arr))
                             }
-                            visible: !!handleDrag.box && !pointer.transformMode
-                            width: 8/panel.zoom; height: width
-                            x: gripCenter?modelData.x+(gripCenter.x-modelData.x)*notchT-width/2:0
-                            y: gripCenter?modelData.y+(gripCenter.y-modelData.y)*notchT-height/2:0
-                            Rectangle {
-                                anchors.fill:parent; color:"#168aff"
-                                border.color:panel.showPaper?"#0c0c0c":"#ffffff"; border.width:1/panel.zoom
-                                radius:width/2
-                            }
-                            MouseArea {
-                                anchors.fill:parent; anchors.margins:-4/panel.zoom
-                                preventStealing:true; cursorShape:Qt.SizeAllCursor
-                                property string before:""
-                                property real midX:0
-                                property real midY:0
-                                property real ctrX:0
-                                property real ctrY:0
-                                onPressed:function(m){
-                                    const idx=panel.selectedShape
-                                    const o=idx>=0?shapes.get(idx):null
-                                    const item=idx>=0?renderedObjects.itemAt(idx):null
-                                    if(!o||o.kind!=="Polygon"||o.locked||o.hidden||!item){m.accepted=false;return}
-                                    before=panel.snapshot()
-                                    midX=notchGrip.modelData.x;midY=notchGrip.modelData.y
-                                    const c=item.mapToItem(design,item.width/2,item.height/2)
-                                    ctrX=c.x;ctrY=c.y
-                                }
-                                onPositionChanged:function(m){
-                                    if(!pressed)return
-                                    const p=mapToItem(design,m.x,m.y)
-                                    const vx=ctrX-midX,vy=ctrY-midY,den=vx*vx+vy*vy
-                                    if(den<=0)return
-                                    let t=((p.x-midX)*vx+(p.y-midY)*vy)/den
-                                    t=Math.max(0,Math.min(0.45,t))
-                                    const idx=panel.selectedShape,o=shapes.get(idx)
-                                    let arr=[]
-                                    if(o.notches){try{arr=JSON.parse(o.notches)}catch(e){arr=[]}}
-                                    if(!(arr instanceof Array))arr=[]
-                                    const count=Math.max(3,Math.min(24,Number(o.sides)||5))
-                                    while(arr.length<count)arr.push(0)
-                                    arr[notchGrip.modelData.edge]=t
-                                    shapes.setProperty(idx,"notches",JSON.stringify(arr))
-                                }
-                                onReleased:{panel.record(before)}
-                                onCanceled:{panel.restore(JSON.parse(before),false)}
-                            }
+                            onReleased:{panel.record(before)}
+                            onCanceled:{panel.restore(JSON.parse(before),false)}
                         }
                     }
                 }

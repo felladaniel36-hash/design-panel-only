@@ -49,7 +49,12 @@ def svg_path(vector):
 
 
 def read_notches(notches):
-    """Parsed per-edge notch fractions (R7), each clamped to [0, 0.45]."""
+    """Parsed per-edge notch fractions (R7), each clamped to [0, 0.99].
+
+    Step 25 owner spec (no hard stop): the 0.99 ceiling supersedes Step 20's
+    conservative 0.45 star-inset clamp so stored == rendered everywhere; 0.99
+    keeps the notch just short of the center, so the polygon stays simple.
+    """
     if not notches:
         return []
     try:
@@ -65,7 +70,7 @@ def read_notches(notches):
         except (TypeError, ValueError):
             out.append(0.0)
             continue
-        out.append(min(0.45, max(0.0, fraction)) if math.isfinite(fraction) else 0.0)
+        out.append(min(0.99, max(0.0, fraction)) if math.isfinite(fraction) else 0.0)
     return out
 
 

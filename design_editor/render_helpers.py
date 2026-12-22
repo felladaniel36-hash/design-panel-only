@@ -52,6 +52,97 @@ def visual_transform(obj, width, height):
     return f'translate({tx:.8f}%,{ty:.8f}%) scale({fx},{fy}) skew({kx}deg,{ky}deg) rotate({float(obj.get("angle",0))}deg)'
 
 
+# B1 (Step 27): circular-arc text bending. The circle through (0,0)-
+# (span,0) with sagitta h has radius R = (span^2/4 + h^2) / (2|h|); the
+# bulge direction (and the SVG sweep flag) carries the sign of h. |h|
+# below the epsilon is the R->infinity straight-line limit. For |h| >
+# span/2 the arc exceeds a semicircle (it overhangs the chord ends), so
+# samples are walked by ANGLE around the centre — uniform in arc length,
+# valid for both the minor and the major arc — and the SVG large-arc
+# flag flips with |h| > span/2.
+ARC_EPS = 1e-9
+
+
+def arc_radius(span, h):
+    """Circle radius through the chord ends with sagitta ``h``.
+
+    Positive radius, or ``None`` in the flat limit (h ~ 0 / degenerate
+    span). Sign of h selects the bulge side, never the radius.
+    """
+    if span <= 0 or abs(h) < ARC_EPS:
+        return None
+    return (span * span / 4.0 + h * h) / (2.0 * abs(h))
+
+
+def _arc_frame(span, h):
+    """(cx, cy, R, phi0, total, dirn): centre, radius, start angle (y-down
+    atan2), total sweep and direction (+1 ccw / -1 cw) of the arc that
+    passes through the apex. None in the flat limit."""
+    R = arc_radius(span, h)
+    if R is None:
+        return None
+    sign = 1.0 if h > 0 else -1.0
+    cx = span / 2.0
+    cy = h - sign * R                       # centre: minor side for
+                                            # |h| <= span/2, apex side
+                                            # (major arc) beyond it
+    phi0 = math.atan2(0.0 - cy, 0.0 - cx)
+    phi1 = math.atan2(0.0 - cy, span - cx)
+    phia = math.atan2(h - cy, 0.0)          # apex sits at +-pi/2
+    tau = 2.0 * math.pi
+    ccw = (phi1 - phi0) % tau
+    da = (phia - phi0) % tau
+    if da <= ccw:
+        return cx, cy, R, phi0, ccw, 1.0
+    return cx, cy, R, phi0, tau - ccw, -1.0
+
+
+def arc_points(span, h, n=128):
+    """``n+1`` samples walking the circle by angle (uniform arc length).
+
+    Endpoints and apex are exact; the flat limit is y = 0; |h| > span/2
+    (major arc, x-overhang) is covered because the walk is angular.
+    """
+    if span <= 0:
+        return [(0.0, 0.0)]
+    fr = _arc_frame(span, h)
+    if fr is None:
+        return [(span * j / n, 0.0) for j in range(n + 1)]
+    cx, cy, R, phi0, total, dirn = fr
+    return [(cx + R * math.cos(phi0 + dirn * total * (j / n)),
+             cy + R * math.sin(phi0 + dirn * total * (j / n)))
+            for j in range(n + 1)]
+
+
+def arc_tangent_deg(span, h, t):
+    """Tangent angle (degrees, screen y-down) at arc fraction ``t``."""
+    fr = _arc_frame(span, h)
+    if fr is None:
+        return 0.0
+    cx, cy, R, phi0, total, dirn = fr
+    phi = phi0 + dirn * total * t
+    # d/dphi (cos, sin) = (-sin, cos), oriented by the walk direction
+    vx, vy = -dirn * math.sin(phi), dirn * math.cos(phi)
+    return math.degrees(math.atan2(vy, vx))
+
+
+def arc_svg_d(x0, y, span, h):
+    """SVG path through (x0,y)-(x0+span,y) bulging by h (y-down coords).
+
+    `A R R 0 large sweep`: sweep flips with the sign of h (h > 0 bulges
+    toward +y -> sweep 0); large-arc is 1 iff |h| > span/2 (the arc
+    exceeds a semicircle). Flat limit emits a straight `L`.
+    """
+    x1 = x0 + span
+    R = arc_radius(span, h)
+    if R is None:
+        return f'M{x0:.3f} {y:.3f} L{x1:.3f} {y:.3f}'
+    sweep = 0 if h > 0 else 1
+    large = 1 if abs(h) > span / 2 else 0
+    return (f'M{x0:.3f} {y:.3f} A{R:.3f} {R:.3f} 0 {large} {sweep} '
+            f'{x1:.3f} {y:.3f}')
+
+
 def curved_text_svg(obj, width, height, path_id):
     box_w=max(1,float(obj.get('sw',0))*width)
     box_h=max(1,float(obj.get('sh',0))*height)
@@ -76,7 +167,7 @@ def curved_text_svg(obj, width, height, path_id):
     for i,line in enumerate(lines):
         y=baseline+line_height*i
         key=f'{path_id}-{i}'
-        path_defs.append(f'<path id="{key}" d="M{x0:.3f} {y:.3f} Q{(x0+x1)/2:.3f} {y+2*bend:.3f} {x1:.3f} {y:.3f}"/>')
+        path_defs.append(f'<path id="{key}" d="{arc_svg_d(x0, y, x1 - x0, bend)}"/>')
         content.append(f'<text text-anchor="middle" xml:space="preserve"><textPath href="#{key}" startOffset="50%">{html.escape(line)}</textPath></text>')
     label=html.escape(obj.get('caption',''),quote=True)
     return (f'<svg class="curved-live-text" data-curve="{x0},{x1},{baseline},{line_height},{bend},{alignment}" viewBox="0 0 {box_w:.3f} {box_h:.3f}" role="img" aria-label="{label}" '

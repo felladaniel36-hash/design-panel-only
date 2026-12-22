@@ -5,12 +5,12 @@ retest steps from that step's report, pass criteria, and the fixing commit.
 The phase runs commit-only (never pushed). Run the battery first; retest only
 on a green battery.
 
-## Battery (expected counts: 342 / 67 / silent / 124)
+## Battery (expected counts: 345 / 70 / silent / 124)
 
 ```bash
 python -m pyflakes design_editor tests scripts     # expect: silent, exit 0
-python -m pytest tests/                            # expect: 342 passed
-node --test tests/js/                              # expect: 67 pass, 0 fail
+python -m pytest tests/                            # expect: 345 passed
+node --test tests/js/                              # expect: 70 pass, 0 fail
 timeout 10 env QT_QPA_PLATFORM=offscreen ./start.sh > /tmp/start.log 2>&1; echo $?
                                                    # expect: 124, no QML errors/warnings in /tmp/start.log
 git diff --stat && git status --short              # expect: in-scope files only, no golden/fixture changes
@@ -159,7 +159,8 @@ git diff --stat && git status --short              # expect: in-scope files only
 - **Fixed in:** `93df703` (Step 20)
 - **What was fixed:** Polygon gains a recorded side-count SpinBox and
   per-edge inward notch midpoint handles — `node.notches` JSON string
-  (`""` = all-zero), depth `t∈[0,0.45]` clamped, handle
+  (`""` = all-zero), depth `t∈[0,0.99]` clamped (Step 26 raised the read/render clamp from the
+  original 0.45 — grip and rendered geometry agree at every t), handle
   `p_k = m_k + t_k(c − m_k)`, vertex only when `t>0`, zero-notch path
   byte-identical to pre-notch geometry, JS/Python/export parity.
 - **Retest:**
@@ -305,3 +306,113 @@ git diff --stat && git status --short              # expect: in-scope files only
   creates / drag creates a sized box / no undo anomalies;
   `test_step24_regressions.py` (5) and the updated R6 test green; battery
   342 / 67 / silent / 124; goldens/fixtures untouched.
+
+## Step 25 B4 — Polygon midpoint grips: uniform drag + Shape-tool gating
+
+- **Fixed in:** this commit (Step 25, Workstream A)
+- **What was fixed:** the owner overrode the Step-20 per-edge notch design.
+  Grabbing **any** midpoint now moves **all** midpoints together (every
+  `notches` entry written equal; grips read the max entry, so legacy partial
+  arrays display at their largest notch). Grips render **only** under the
+  Shape tool with a single Polygon selected — under Select/Pick they are
+  gone (rotation/snapping grips unchanged). The drag has no hard stop: 1:1
+  follow for t ∈ [0, 0.95], then 0.1× resistance to the 0.99 geometric max
+  (floor 0 outward) — `Vector.notchDragT`. Storage keeps the per-edge array
+  transport and both renderers byte-identical (parity/identity tests
+  untouched); undo uses the existing `record()` pattern.
+- **Retest:**
+  1. Polygon tool → drag out a polygon → switch to Shape → one grip per
+     edge appears (5 grips on a pentagon).
+  2. Drag any grip inward → **every** notch deepens together in real time;
+     keep pulling past the old 0.45 point → the drag keeps following with
+     visible resistance and never sticks (stops only just shy of center at
+     0.99); drag back out → all return together to 0.
+  3. Switch to Select → notch grips disappear; rotation/resize grips behave
+     exactly as before; Polygon-creator tool (pre-Shape) shows no grips.
+  4. Undo after a drag → notches return to the pre-drag state in one step.
+  5. ~~Legacy note: rendered notch depth clamps at 0.45~~ — **superseded by
+     Step 26**: the read/render clamp is now 0.99 in both paths, so the grip
+     follows the rendered vertex at every t (drag → 0.7 renders 0.7; grip
+     == rendered notch at t = 0.5 / 0.7 / 0.95). The Step-20 clamp pins were
+     updated as the owner-spec override.
+- **Pass criteria:** uniform array after any grip drag; grips Shape-only;
+  soft-limit zones respected (1:1 ≤ 0.95, resistance to 0.99); one undo
+  entry per drag; `tests/test_step25_b4.py` (3) and
+  `tests/js/notch_drag.test.js` (3) green; all Step-20 notch tests green
+  unchanged; battery 345 / 70 / silent / 124.
+
+## Step 26 — B4 completion (0.99 clamp) + B3 Shape selection/flip + B5 Pen straight
+
+- **Fixed in:** this commit (Step 26)
+- **What was fixed:**
+  1. **B4 completion (Fix 0):** the notch read/render clamp rose from 0.45
+     to 0.99 in **both** paths (`vector.js readNotches`,
+     `vector_geometry.py read_notches`) — stored == rendered at all t, no
+     visual stop at 0.45, the grip rides the rendered geometry (Step-20
+     clamp pins updated as owner-spec override; all-zero fixtures stay
+     byte-identical).
+  2. **B3 (Fix 1):** the Shape tool **hit-tests the press first** — landing
+     on a non-selected shape switches `selectedShape`/`selection` to it and
+     editing begins (no Pick round-trip); an empty press keeps the marquee,
+     a press on the current selection is unchanged. `flipX`/`flipY` left the
+     early-return guard: the edit path is flip-aware (`localShape`
+     inverse-maps the press into unflipped local space; round-corner deltas
+     mirror per axis), so handles land on the pressed corner, corner drags
+     move the visually correct edge and add-point inserts under the cursor.
+     angle/skew/skewY stay guarded (source-pinned).
+  3. **B5 (Fix 2):** Pen points store `[x, y, 0, 0]` regardless of
+     press→release jitter (jacket delta no longer feeds `vector.js read()`'s
+     symmetrical-handle branch), and pen-built nodes force `curve:0` (the
+     Shape-tool `curve:50` default in tools.js is untouched) — the Pen
+     renders a strict straight polyline (`M/L` commands only).
+- **Retest:**
+  1. B4: polygon → Shape → drag a grip to ~0.7 → the notch visibly deepens
+     to 0.7 (no stop at 0.45); grip sits exactly on the rendered vertex at
+     0.5 / 0.7 / 0.95; save/load round-trip preserves the value.
+  2. B3: with shape B selected, Shape-tool click **on shape A** → A becomes
+     selected and its edge/segment handles appear immediately (no marquee);
+     click empty canvas → marquee vs selection as before; click the current
+     selection → edits as before. On a vertically-flipped rectangle: the
+     corner handle renders at the pressed corner, dragging that corner
+     resizes the edge under the cursor, double-clicking an edge adds the
+     point under the cursor (not mirrored). angle/skew/skewY still no-op.
+  3. B5: Pen with slightly jittery clicks (press ≠ release) → finish → the
+     path is a straight polyline (no bowing toward the click point); Shift
+     placement still snaps onto 45° multiples; closing the path and
+     Shape-tool curve behaviour unchanged.
+- **Pass criteria:** `tests/test_polygon_notch.py` + JS notch pins green
+  (0.99); `tests/test_step26_b3.py` (4) and `tests/test_step26_b5.py` (4)
+  green; `tests/test_step20_guards.py` green (angle/skew + R9 pen pin);
+  battery 353 / 70 / silent / 124; goldens/fixtures untouched.
+
+## Step 27 B1 — Curved text: parabola → true circular arc
+
+- **Fixed in:** this commit (Step 27, guarded output change)
+- **What was fixed:** every bent-text path now bends along the circle
+  through the line ends with sagitta = `textCurve` —
+  `R = (span²/4 + h²)/(2|h|)` — instead of the parabola
+  `4·h·t(1−t)`. Canvas glyphs (`curved_text.build`) sample the circle by
+  angle (uniform arc length, handles the |h| > span/2 major arc) and
+  rotate by the circle tangent; the Shape-tool guide (Panel PathSvg), the
+  static export path (`curved_text_svg`) and the runtime re-fit
+  (`CURVE_SCRIPT`) all emit `A R R 0 large sweep` (sweep flips with the
+  sign of h, large-arc flips at |h| = span/2, `|h| < 1e-9` → straight
+  `L`). Drag feel unchanged: `textCurve` still means apex height
+  (dy/unit → h pinned), letter-spacing drag untouched.
+- **Retest:**
+  1. Text tool → add text → Shape tool → drag the bend handle down/up →
+     the baseline is a **true circular arc** (constant curvature, no
+     flattening at the ends the way a parabola does); apex follows the
+     handle 1:1 as before.
+  2. Export/preview the bent text → the exported path (`A …`) matches the
+     canvas arc: same endpoints, apex and glyph angles.
+  3. Straight text (no bend) renders byte-identical to before (render
+     golden: only the 8 bent-text coverage pages changed).
+  4. Horizontal drag on the handle still adjusts letter spacing only;
+     double-click/reset-to-0 still flattens.
+  5. Extreme bend (apex past half the span) still renders — the arc
+     becomes a major arc, no NaN/clip glitches.
+- **Pass criteria:** `tests/test_arc_text.py` (10) green; existing
+  curved-text structural tests green unchanged; render golden regenerated
+  deliberately (8 keys, OLD→NEW table in the Step-27 report; export
+  hashes byte-identical); battery 367 / 71 / silent / 124.

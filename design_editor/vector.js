@@ -36,8 +36,11 @@ function commands(v) {
 // R7 (Step 20): polygon side notches. `notches` is a JSON string of per-edge
 // indentation fractions (the edge midpoint pulled that far toward the center);
 // absent/empty/all-zero renders the regular n-gon, byte-identical to the
-// pre-notch builder. Each fraction is clamped to [0, 0.45] — the old star
-// inset ceiling, which cannot cross an edge at n >= 3.
+// pre-notch builder. Each fraction is clamped to [0, 0.99] — Step 25's
+// no-hard-stop owner spec, superseding Step 20's conservative 0.45 star
+// inset ceiling (documented override). 0.99 stops just short of the center,
+// so the polygon stays simple at n >= 3 and the grip rides the rendered
+// geometry at every t the drag can produce.
 function readNotches(o) {
     var raw=[];
     if(o.notches){try{raw=JSON.parse(o.notches);}catch(e){raw=[];}}
@@ -45,7 +48,7 @@ function readNotches(o) {
     var t=[];
     for(var i=0;i<raw.length;i++){
         var v=Number(raw[i]);
-        t.push(isFinite(v)?Math.min(.45,Math.max(0,v)):0);
+        t.push(isFinite(v)?Math.min(.99,Math.max(0,v)):0);
     }
     return t;
 }
@@ -69,6 +72,17 @@ function polygonMidpoints(o) {
         m.push([(p.x+q.x)/2,(p.y+q.y)/2]);
     }
     return m;
+}
+
+// B4 (Step 25): notch drag soft limit. The raw projection along the
+// midpoint→center axis maps to the stored depth t: 1:1 for t ≤ 0.95, then a
+// 0.1× resistance rate up to the 0.99 geometric max (just shy of the center,
+// where the polygon would collapse) — the drag never dead-ends. Outward
+// floors at 0 (a midpoint cannot travel outside the shape).
+function notchDragT(raw) {
+    if(!isFinite(raw)||raw<=0)return 0;
+    if(raw<=0.95)return raw;
+    return Math.min(0.99,0.95+(raw-0.95)*0.1);
 }
 
 // Handle position per edge: the midpoint pulled toward the center by that

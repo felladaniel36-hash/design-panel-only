@@ -30,7 +30,15 @@ CURVE_SCRIPT = """<script>
         const path=document.getElementById(text.getAttribute('href').slice(1));
         const span=Math.max(1,text.getComputedTextLength());
         const x=left+Math.max(0,right-left-span)*align, y=base+i*leading;
-        path.setAttribute('d', `M${x} ${y} Q${x+span/2} ${y+2*bend} ${x+span} ${y}`);
+        // B1 (Step 27): circular arc — R=(s²/4+h²)/(2|h|), sweep flips
+        // with the sign of h, large-arc when |h| > span/2; |h| below
+        // epsilon is the straight limit.
+        const R=((span*span)/4+bend*bend)/(2*Math.abs(bend));
+        const sweep=bend>0?0:1;
+        const large=Math.abs(bend)>span/2?1:0;
+        path.setAttribute('d', Math.abs(bend)<1e-9
+          ? `M${x} ${y} L${x+span} ${y}`
+          : `M${x} ${y} A${R} ${R} 0 ${large} ${sweep} ${x+span} ${y}`);
       });
     });
   }

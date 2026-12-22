@@ -47,6 +47,9 @@ PARITY_COMBOS = [
     (8, '[0.1,0.2,0,0.45,0,0,0,0]'),
     (7, '[0.25,0.1]'),
     (24, '[' + ','.join(['0.45'] * 24) + ']'),
+    # Fix 0 (Step 25): values above the old 0.45 read-clamp stay intact
+    (6, '[0.7,0,0,0,0,0]'),
+    (6, '[0.95,0.5,0,0,0,0]'),
 ]
 
 
@@ -88,11 +91,45 @@ def test_side_change_preserves_notch_values_positionally():
 
 
 def test_read_notches_clamps_and_tolerates_bad_input():
+    # Step-25 owner override: the [0, 0.99] ceiling supersedes Step 20's
+    # conservative 0.45 clamp (no-hard-stop spec; stored == rendered).
     assert read_notches('') == []
     assert read_notches(None) == []
     assert read_notches('garbage') == []
     assert read_notches('{"a":1}') == []
-    assert read_notches('[0.9,-1,"x"]') == pytest.approx([0.45, 0.0, 0.0])
+    assert read_notches('[0.9,-1,"x"]') == pytest.approx([0.9, 0.0, 0.0])
+    assert read_notches('[2,-1]') == pytest.approx([0.99, 0.0])
+
+
+def _base_polygon(sides):
+    return [(50 + 50 * math.sin(i * math.tau / sides),
+             50 - 50 * math.cos(i * math.tau / sides)) for i in range(sides)]
+
+
+def test_drag_to_0_7_renders_0_7_in_both_paths():
+    """Fix 0: a drag to t=0.7 must render at 0.7, not stop at the old 0.45."""
+    t = 0.7
+    notches = json.dumps([t, 0, 0, 0, 0, 0])
+    base = _base_polygon(6)
+    mx, my = (base[0][0] + base[1][0]) / 2, (base[0][1] + base[1][1]) / 2
+    expect = (mx + (50 - mx) * t, my + (50 - my) * t)
+    py = polygon_points(6, notches)
+    js = js_points(6, notches)
+    assert py[1] == pytest.approx(expect, abs=1e-9)   # Python exporter
+    assert js[1] == pytest.approx(expect, abs=1e-9)   # JS canvas — both match
+    assert py[1] != pytest.approx((mx + (50 - mx) * 0.45,
+                                   my + (50 - my) * 0.45), abs=1e-6)
+
+
+def test_grip_equals_rendered_notch_at_drag_targets():
+    """Fix 0: grip (mid + (center-mid)*t) sits on the rendered vertex at each t."""
+    for t in (0.5, 0.7, 0.95):
+        notches = json.dumps([t, 0, 0, 0, 0, 0])
+        base = _base_polygon(6)
+        mx, my = (base[0][0] + base[1][0]) / 2, (base[0][1] + base[1][1]) / 2
+        grip = (mx + (50 - mx) * t, my + (50 - my) * t)
+        assert polygon_points(6, notches)[1] == pytest.approx(grip, abs=1e-9)
+        assert js_points(6, notches)[1] == pytest.approx(grip, abs=1e-9)
 
 
 def _polygon_html(notches, stroke):
