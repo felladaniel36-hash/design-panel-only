@@ -33,7 +33,6 @@ Item {
     }
     VS.Shape {
         anchors.fill:parent;visible:root.showBaseline
-        preferredRendererType:VS.Shape.CurveRenderer
         VS.ShapePath {
             strokeColor:"#d8dfed";strokeWidth:0.6;fillColor:"transparent"
             PathSvg {

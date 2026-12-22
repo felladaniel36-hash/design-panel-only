@@ -11,7 +11,6 @@ Item {
     readonly property rect inkBounds:Qt.rect(layoutData.box[0],layoutData.box[1],layoutData.box[2],layoutData.box[3])
     VS.Shape {
         anchors.fill:parent
-        preferredRendererType:VS.Shape.CurveRenderer
         VS.ShapePath {
             fillRule:VS.ShapePath.WindingFill
             fillColor:root.fill;strokeColor:root.outline;strokeWidth:root.stroke>0?root.stroke:-1

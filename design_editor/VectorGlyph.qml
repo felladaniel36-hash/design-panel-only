@@ -14,7 +14,6 @@ Item {
         anchors.centerIn:parent
         width:24;height:24
         scale:root.glyphScale
-        preferredRendererType:VS.Shape.CurveRenderer
         VS.ShapePath {
             fillColor:"transparent";strokeColor:"white";strokeWidth:root.halo?4.5:-1
             capStyle:VS.ShapePath.RoundCap;joinStyle:VS.ShapePath.RoundJoin

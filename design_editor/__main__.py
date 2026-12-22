@@ -10,6 +10,14 @@ def main():
     parser = argparse.ArgumentParser(description='Design panel')
     parser.add_argument('project', nargs='?', default='', help='project JSON to open')
     args = parser.parse_args()
+    # Step 29 (B2): default surface format with 4x MSAA, installed BEFORE
+    # the QApplication exists so every window (incl. the shape canvas) gets
+    # antialiasing — the repo-wide CurveRenderer removal hands antialiasing
+    # back to the default GeometryRenderer + MSAA path.
+    from PySide6.QtGui import QSurfaceFormat
+    fmt = QSurfaceFormat()
+    fmt.setSamples(4)
+    QSurfaceFormat.setDefaultFormat(fmt)
     app = QApplication.instance() or QApplication(sys.argv)
     app.setOrganizationName('Design')
     app.setApplicationName('Design Editor')

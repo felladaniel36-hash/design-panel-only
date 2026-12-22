@@ -1605,7 +1605,6 @@ Window {
                         }
                         VS.Shape {
                             anchors.fill:parent;visible:!!obj.nodeOverlay
-                            preferredRendererType:VS.Shape.CurveRenderer
                             VS.ShapePath {
                                 fillColor:"transparent";strokeColor:"#168aff";strokeWidth:1.25/panel.zoom
                                 strokeStyle:VS.ShapePath.DashLine;dashPattern:[4,4]
@@ -2091,7 +2090,23 @@ Window {
                             textHost=textTarget<0&&hits.length&&panel.shapeTextFrame(hits[0])?hits[0]:-1
                             return
                         }
-                        if(["Pen","Zoom","Crop"].includes(tool))return
+                        if(tool==="Crop"){
+                            // Step 30 (B2 crop): the crop target resolves on
+                            // press — hit-test the cursor topmost (same bbox
+                            // loop as the B3 Shape hit-switch) and switch
+                            // selection BEFORE the drag begins, so no
+                            // Pick-first is needed: you crop what you press
+                            // over. Empty press keeps any existing selection
+                            // (current behaviour); empty press without a
+                            // selection stays targetless (release gate
+                            // `selectedShape>=0` unchanged — it now passes
+                            // because the press resolved the target).
+                            let hit=-1
+                            for(let i=shapes.count-1;i>=0;i--){const o=shapes.get(i);if(!o.locked&&!o.hidden&&(o.kind!=="Design Section"||Math.min(Math.abs(startX-o.sx)*width,Math.abs(startX-o.sx-o.sw)*width,Math.abs(startY-o.sy)*height,Math.abs(startY-o.sy-o.sh)*height)<8/panel.zoom)&&startX>=o.sx&&startX<=o.sx+o.sw&&startY>=o.sy&&startY<=o.sy+o.sh){hit=i;break}}
+                            if(hit>=0){panel.selectedShape=hit;panel.selection=[hit];panel.selectedNodes=[]}
+                            return
+                        }
+                        if(["Pen","Zoom"].includes(tool))return
                         const previous=panel.selectedShape
                         if(tool==="Shape"){startShape(mouse);return}
                         if (["Select","Eraser"].includes(tool)) {
