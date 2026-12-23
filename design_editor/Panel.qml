@@ -1194,6 +1194,48 @@ Window {
         }
         change(selectedShape,"vector",JSON.stringify(v))
     }
+    // Step 40 (T2): Shape right-click segment modal — Convert to Straight
+    // Line / Make Curve. The resolve reuses the double-click flow's hit-test
+    // (ShapeTool.begin -> hit(); begin()'s return for a segment hit IS the
+    // node pair [i, j]), so no new controller slot was needed — and nothing
+    // from begin() is applied to the panel unless an action actually fires.
+    property var shapeSegTarget:null
+    function shapeSegmentPopup(fx,fy,at){
+        shapeSegTarget=null
+        if(selectedShape<0)return
+        const o=shapes.get(selectedShape)
+        if(o.kind!=="Path"||o.locked)return
+        // Exact localShape math (localShape reads the transient press state
+        // shapeBox, which a right-click never sets) against the selected
+        // object — flips mirror it back the same way the press path does.
+        let lx=(fx-o.sx)/o.sw, ly=(fy-o.sy)/o.sh
+        if(o.flipX)lx=1-lx
+        if(o.flipY)ly=1-ly
+        const v=Vector.convert(o,o.sw*gridSpec.w,o.sh*gridSpec.h)
+        const data=JSON.parse(shapeController.begin(
+            JSON.stringify(v),JSON.stringify(selectedNodes),
+            lx,ly,o.sw*design.width,o.sh*design.height,9/zoom,false))
+        if(data.mode!=="segment")return
+        shapeSegTarget={index:selectedShape,pair:data.selected}
+        segmentModal.popup(panel.contentItem,at)
+    }
+    function shapeSegmentConvert(curved){
+        const t=shapeSegTarget;shapeSegTarget=null
+        if(!t||t.index!==selectedShape||selectedShape<0)return
+        const o=shapes.get(selectedShape)
+        if(o.kind!=="Path"||o.locked)return
+        // Same node-selection state the Segment-button path uses (both
+        // segment endpoints chosen) — the standard handles reveal at once;
+        // changeSegments() records exactly one undo entry via change().
+        selectedNodes=[t.pair[0],t.pair[1]]
+        changeSegments(curved)
+    }
+    Menu {
+        id:segmentModal
+        objectName:"shapeSegmentMenu"
+        MenuItem {objectName:"segmentMenuToLine";text:"Convert to Straight Line";onTriggered:panel.shapeSegmentConvert(false)}
+        MenuItem {objectName:"segmentMenuMakeCurve";text:"Make Curve";onTriggered:panel.shapeSegmentConvert(true)}
+    }
     function insertPathNode(){
         if(selectedShape<0||activeNode<0)return
         const o=shapes.get(selectedShape)
@@ -2484,9 +2526,17 @@ Window {
                 }
                 MouseArea {
                     anchors.fill:parent
-                    enabled: navigation.visible && panel.tool==="Select" && !panel.responsivePreview
+                    enabled: navigation.visible && (panel.tool==="Select"||panel.tool==="Shape") && !panel.responsivePreview
                     acceptedButtons:Qt.RightButton
                     onClicked:function(mouse) {
+                        // Step 40 (T2): Shape-tool right-click resolves a
+                        // segment on the selected object and opens the modal
+                        // at the cursor; every other tool keeps the Select
+                        // path below byte-identical.
+                        if(panel.tool==="Shape"){
+                            panel.shapeSegmentPopup(mouse.x/design.width,mouse.y/design.height,mapToItem(panel.contentItem,mouse.x,mouse.y))
+                            return
+                        }
                         const hits=design.pickHits(mouse.x,mouse.y,true)
                         const b=handleDrag.box,selected=panel.selectionRoots()
                         const within=selected.length>1&&b&&mouse.x>=b.l&&mouse.x<=b.r&&mouse.y>=b.t&&mouse.y<=b.b
