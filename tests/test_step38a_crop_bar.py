@@ -437,7 +437,9 @@ def test_no_stray_bar_after_apply_cancel_or_tool_switch(win, qml_warnings):
 
     win.setProperty('tool', 'Crop')
     _pump(3)
-    i6, _ = _mk_rect(win, 400, 60, 60, 40)
+    # Step 38c (D1): spawn inside the 0..70 crop strip so the Apply leg is
+    # composable (the old x=400 spawn sat outside the box → Apply disabled).
+    i6, _ = _mk_rect(win, 50, 60, 60, 40)
     win.setProperty('tool', 'Crop')  # _mk_rect switched tools
     _pump(3)
     win.setProperty('selection', [i6])

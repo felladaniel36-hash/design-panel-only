@@ -16,6 +16,7 @@ Only the standard library is used.
 import re
 
 from .vector_geometry import read_vector, is_polygon, polygon_css, svg_path, read_notches
+from .render_helpers import clip_path_style
 from . import prototype_actions as proto
 from . import element_behaviour as behaviour
 from . import wireframe_handoff as wire
@@ -270,6 +271,12 @@ def build_ir(title, design, plan=None):
                 'box': item_box(node, page_w, page_h, ref_width=ref_width, params=params),
                 'geometry': item_geometry(node),
             }
+            # Step 39 (D4): crop parity — the same helper the HTML page
+            # renderer uses, so the IR and the page can never diverge.
+            # Uncropped nodes gain no key (no manifest/hash churn).
+            clip_value = clip_path_style(node)
+            if clip_value:
+                entry['clipPath'] = clip_value
             settings = behaviour.settings(node)
             if settings:
                 entry['behaviour'] = settings
@@ -362,6 +369,8 @@ def manifest_from_ir(ir, family, stack_tokens):
             'aspect': box['aspect'],
             'geometry': entry['geometry'],
         }
+        if entry.get('clipPath'):
+            item['clipPath'] = entry['clipPath']
         if entry.get('behaviour'):
             item['behaviour'] = entry['behaviour']
         if entry.get('handoff'):

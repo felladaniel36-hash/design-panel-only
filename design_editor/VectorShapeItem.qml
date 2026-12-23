@@ -37,12 +37,54 @@ Item {
     readonly property real rightClip: styleData ? cropInset+styleData.clipR*width : 0
     readonly property real bottomClip: styleData ? cropInset+styleData.clipB*height : 0
     readonly property bool cropping: leftClip>0 || topClip>0 || rightClip>0 || bottomClip>0
+    // Step 38c (T8): Out mode paints OUTSIDE the marquee rect — keep = node
+    // box − inset rect = exactly 4 axis-aligned strips. D6: one shared path
+    // string (parsed once), four ShapePaths in the Repeater below.
+    readonly property bool outMode: styleData && styleData.cropMode==="Out"
+    readonly property bool outStrips: outMode && cropping
+    readonly property string outPath: geometry ? Vector.svgData(geometry,width,height) : ""
+    function stripRects(){
+        const l=leftClip, t=topClip, r=width-rightClip, b=height-bottomClip, out=[]
+        if(l>0&&height>0) out.push([0,0,l,height])
+        if(width-r>0&&height>0) out.push([r,0,width-r,height])
+        if(t>0&&r-l>0) out.push([l,t,r-l,t])
+        if(height-b>0&&r-l>0) out.push([l,b,r-l,height-b])
+        return out
+    }
     visible: !!styleData && styleData.kind!=="Text" && styleData.kind!=="Icon" && styleData.kind!=="Design Section"
+    // Step 38c: Out keep-region = 4 strips (Item.clip is rect-only, so the
+    // ring is decomposed into the four axis-aligned rectangles — each an
+    // Item{clip:true} holding the Shape offset back over the node).
+    Item {
+        visible: root.outStrips
+        Repeater {
+            model: root.outStrips ? root.stripRects() : []
+            delegate: Item {
+                x: modelData[0]; y: modelData[1]; width: modelData[2]; height: modelData[3]
+                clip: true
+                VS.Shape {
+                    x: -modelData[0]; y: -modelData[1]
+                    width: root.width; height: root.height
+                    VS.ShapePath {
+                        strokeWidth: root.styleData.stroke>0 ? root.styleData.stroke*root.unit : -1
+                        strokeColor: root._normColor(root.styleData.outline) || "#000000"
+                        capStyle: VS.ShapePath.RoundCap
+                        joinStyle: VS.ShapePath.RoundJoin
+                        fillRule: VS.ShapePath.WindingFill
+                        fillColor: root.geometry && root.geometry.closed && root.styleData.fill!=="None" ? root._tintColor() : "#00000000"
+                        fillGradient: !root.geometry || !root.geometry.closed ? null : root.styleData.fill==="Linear" ? linearPaint : root.styleData.fill==="Radial" ? radialPaint : null
+                        PathSvg { path: root.outPath }
+                    }
+                }
+            }
+        }
+    }
     Item {
         x:root.leftClip;y:root.topClip
         width:Math.max(0,root.width-root.leftClip-root.rightClip)
         height:Math.max(0,root.height-root.topClip-root.bottomClip)
         clip:root.cropping
+        visible:!root.outStrips
         VS.Shape {
             id: mesh
             x:-root.leftClip;y:-root.topClip

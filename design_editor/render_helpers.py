@@ -52,6 +52,38 @@ def visual_transform(obj, width, height):
     return f'translate({tx:.8f}%,{ty:.8f}%) scale({fx},{fy}) skew({kx}deg,{ky}deg) rotate({float(obj.get("angle",0))}deg)'
 
 
+def clip_path_style(obj):
+    """The node's crop/clip value — ``inset(...)`` / ``polygon(evenodd, ...)``
+    — or ``''`` when the node carries no crop.
+
+    Step 39 (D4): the single source shared by the HTML page renderer
+    (render_node.emit_node) and the stack IR (design_ir.build_ir) so the two
+    can never diverge. In → ``inset(T% R% B% L%)`` from the clip fractions
+    (the same source the canvas paint clipper uses), Out → the evenodd ring
+    with the four inner coords, legacy ``crop``% → ``inset(crop%)``.
+    Polygon-kind nodes keep render's precedence (their geometry clip wins;
+    crop never applies), mirroring render_node's if/elif chain exactly.
+    """
+    if str(obj.get('kind', '')).lower() == 'polygon':
+        return ''
+
+    def number(key, default=0):
+        return float(obj.get(key, default))
+
+    if any(number(k) for k in ('clipT', 'clipR', 'clipB', 'clipL')):
+        if obj.get('cropMode') == 'Out':
+            cl, ct, cr, cb = (f'{100*number(k):.5f}%' for k in
+                             ('clipL', 'clipT', 'clipR', 'clipB'))
+            return (f'polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, '
+                    f'{cl} {ct}, {cr} {ct}, {cr} {cb}, {cl} {cb})')
+        return ('inset(' +
+                ' '.join(f'{100*number(k):.5f}%' for k in
+                         ('clipT', 'clipR', 'clipB', 'clipL')) + ')')
+    if number('crop'):
+        return f'inset({number("crop")}%)'
+    return ''
+
+
 # B1 (Step 27): circular-arc text bending. The circle through (0,0)-
 # (span,0) with sagitta h has radius R = (span^2/4 + h^2) / (2|h|); the
 # bulge direction (and the SVG sweep flag) carries the sign of h. |h|

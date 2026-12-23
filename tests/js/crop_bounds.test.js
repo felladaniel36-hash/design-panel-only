@@ -84,3 +84,20 @@ test('degenerate clip never yields negative extents', () => {
 test('crop_bounds exposes exactly the two chrome entry points', () => {
   assert.deepEqual(Object.keys(CropBounds).sort(), ['outlineRect', 'visibleRect'])
 })
+
+// Step 38c (T8): Out mode — chrome hugs the full box (D2); In unchanged.
+test('Out mode ignores clip fields and returns the full box (D2)', () => {
+  const out = { ...pill, cropMode: 'Out', clipL: 0.15, clipT: 0.2, clipR: 0.1, clipB: 0.1, crop: 10 }
+  assert.deepEqual(CropBounds.visibleRect(out, W, H), { l: 0, t: 0, r: 100, b: 40 })
+})
+
+test('Out mode outline hugs the full node box (handles never dip into the hole)', () => {
+  const out = { ...pill, cropMode: 'Out', clipL: 0.3, clipT: 0.3, clipR: 0.3, clipB: 0.3 }
+  const o = CropBounds.outlineRect({ x: 0, y: 0, width: W, height: H }, out, W, H)
+  assert.deepEqual(o, { l: 0, t: 0, r: 100, b: 40 })
+})
+
+test('In-mode nodes (cropMode "In") still crop exactly as before', () => {
+  const inNode = { ...pill, cropMode: 'In', clipL: 0.15, clipT: 0.2, clipR: 0, clipB: 0 }
+  assert.deepEqual(CropBounds.visibleRect(inNode, W, H), { l: 15, t: 8, r: 100, b: 40 })
+})

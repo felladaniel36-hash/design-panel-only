@@ -747,12 +747,45 @@ Window {
     property string previousTool:"Shape"
     property bool toolKeys:navigation.visible&&!responsivePreview&&!(panel.activeFocusItem instanceof TextInput)&&!(panel.activeFocusItem instanceof TextEdit)
     property var pendingCrop:null
+    // Step 38c (D1): a non-composable crop never silently no-ops — the bar
+    // posts a one-line hint on the existing status mechanism instead.
+    onPendingCropChanged: { if(pendingCrop && !cropComposable()) exportMessage="Crop: no selected object can be cropped in this mode" }
+    // Step 38c (T8): In/Out mode toggle — reassigns the whole object so the
+    // QML bindings observe the change (member mutation is not observable).
+    function setCropMode(mode){ if(!pendingCrop)return; pendingCrop=Object.assign({},pendingCrop,{mode:mode}) }
+    // Step 38c (D1): at least one selected node would actually crop in the
+    // current mode — gates Apply/Return so a non-composable crop can never
+    // silently no-op (the bar posts the hint above via onPendingCropChanged).
+    function cropComposable(){
+        const box=pendingCrop; if(!box)return false
+        const out=box.mode==="Out"
+        for(const i of selectedIndices()){
+            const o=shapes.get(i); if(o.angle||o.skew||o.skewY||o.flipX||o.flipY||!o.sw||!o.sh||["Text","Icon","Design Section"].includes(o.kind))continue
+            if(out?(o.crop||o.clipL||o.clipT||o.clipR||o.clipB||o.cropMode==="Out"):o.cropMode==="Out")continue
+            const l=Math.max(o.sx+o.clipL*o.sw,box.sx),t=Math.max(o.sy+o.clipT*o.sh,box.sy)
+            const r=Math.min(o.sx+(1-o.clipR)*o.sw,box.sx+box.sw),b=Math.min(o.sy+(1-o.clipB)*o.sh,box.sy+box.sh)
+            if(r>l&&b>t)return true
+        }
+        return false
+    }
     function pickMode(freehand){freehandPick=freehand;tool="Select"}
     function applyCrop() {
         if(!pendingCrop)return
         const box=pendingCrop,before=snapshot();pendingCrop=null
+        const outMode=box.mode==="Out"
         for(const i of selectedIndices()){
             const o=shapes.get(i);if(o.angle||o.skew||o.skewY||o.flipX||o.flipY||!o.sw||!o.sh||["Text","Icon","Design Section"].includes(o.kind))continue
+            if(outMode){
+                // T8c Out: crop-fresh nodes only — same inset math as In,
+                // plus the mode tag so the render keeps the outside.
+                if(o.crop||o.clipL||o.clipT||o.clipR||o.clipB||o.cropMode==="Out")continue
+                const l=Math.max(o.sx+o.clipL*o.sw,box.sx),t=Math.max(o.sy+o.clipT*o.sh,box.sy)
+                const r=Math.min(o.sx+(1-o.clipR)*o.sw,box.sx+box.sw),b=Math.min(o.sy+(1-o.clipB)*o.sh,box.sy+box.sh)
+                if(r>l&&b>t)shapes.set(i,{clipL:(l-o.sx)/o.sw,clipT:(t-o.sy)/o.sh,clipR:(o.sx+o.sw-r)/o.sw,clipB:(o.sy+o.sh-b)/o.sh,cropMode:"Out"})
+                continue
+            }
+            // In: skip Out nodes (D1 — composition is In∘In only).
+            if(o.cropMode==="Out")continue
             const l=Math.max(o.sx+o.clipL*o.sw,box.sx),t=Math.max(o.sy+o.clipT*o.sh,box.sy)
             const r=Math.min(o.sx+(1-o.clipR)*o.sw,box.sx+box.sw),b=Math.min(o.sy+(1-o.clipB)*o.sh,box.sy+box.sh)
             if(r>l&&b>t)shapes.set(i,{clipL:(l-o.sx)/o.sw,clipT:(t-o.sy)/o.sh,clipR:(o.sx+o.sw-r)/o.sw,clipB:(o.sy+o.sh-b)/o.sh})
@@ -808,7 +841,7 @@ Window {
     Shortcut {sequence:"F2";enabled:panel.toolKeys;onActivated:panel.tool="Zoom"}
     Shortcut {sequence:"Ctrl+Q";enabled:panel.toolKeys&&panel.selectedShape>=0;onActivated:panel.convertSelection()}
     Shortcut {sequence:"Alt+Shift+A";enabled:panel.toolKeys;onActivated:panel.objectGuides=!panel.objectGuides}
-    Shortcut {sequence:"Return";enabled:panel.toolKeys&&panel.tool==="Crop"&&!!panel.pendingCrop;onActivated:panel.applyCrop()}
+    Shortcut {sequence:"Return";enabled:panel.toolKeys&&panel.tool==="Crop"&&panel.cropComposable();onActivated:panel.applyCrop()}
     Shortcut {sequence:"Escape";enabled:panel.toolKeys&&panel.tool==="Crop"&&!!panel.pendingCrop;onActivated:panel.pendingCrop=null}
     property bool objectGuides:true
     function selectionRoots() {
@@ -2086,7 +2119,7 @@ Window {
                                 panel.penPoints=panel.penPoints.concat([[px,py,0,0]])
                             }
                         } else if(tool==="Crop" && activeBox && panel.selectedShape>=0) {
-                            panel.pendingCrop=activeBox
+                            panel.pendingCrop=Object.assign({},activeBox,{mode:"In"})
                         } else if(tool==="Zoom") {
                             if(activeBox)panel.zoomToBox(activeBox,false)
                             else {const pt=design.mapToItem(viewport,mouse.x,mouse.y);panel.zoomAt((mouse.modifiers&Qt.AltModifier)?0.8:1.25,pt.x,pt.y)}
@@ -2502,8 +2535,18 @@ Window {
                         id: barRow
                         anchors.centerIn: parent
                         spacing: 4
-                        // Step 38b: the In/Out selector is inserted here (first child).
+                        // Step 38c (T8): In/Out selector — segmented StudioButtons with
+                        // active styling, ships working (no dead placeholder), default In.
+                        Row { spacing: 2
+                            StudioButton { objectName: "cropModeIn"; text: "In"; hint: "Keep inside the crop box"
+                                active: !!panel.pendingCrop && panel.pendingCrop.mode!=="Out"
+                                onClicked: panel.setCropMode("In") }
+                            StudioButton { objectName: "cropModeOut"; text: "Out"; hint: "Keep outside the crop box"
+                                active: !!panel.pendingCrop && panel.pendingCrop.mode==="Out"
+                                onClicked: panel.setCropMode("Out") }
+                        }
                         StudioButton { objectName: "cropBarApply"; text: "Apply Crop"; iconName: "crop"
+                            enabled: panel.cropComposable()
                             hint: "Apply the crop box (Return)"; onClicked: panel.applyCrop() }
                         StudioButton { objectName: "cropBarCancel"; text: "Cancel"; iconName: "close"
                             hint: "Dismiss the crop box (Esc)"; onClicked: panel.pendingCrop=null }
@@ -3216,7 +3259,7 @@ Window {
             StudioButton {text:"Fit text";iconName:"fit";hint:"Fit the box closely around the selected text";visible:panel.selectedShape>=0&&shapes.get(panel.selectedShape).kind==="Text"&&!shapes.get(panel.selectedShape).templateNode
                 onClicked:{const i=panel.selectedShape,before=panel.snapshot();shapes.set(i,{padding:0,autoText:true,paragraphText:false});panel.fitPointText(i);panel.record(before)} }
             StudioButton {text:panel.freehandPick?"Lasso pick":"Box pick";iconName:panel.freehandPick?"lasso":"frame";hint:"Switch between rectangular and freehand selection";visible:panel.tool==="Select";onClicked:panel.pickMode(!panel.freehandPick)}
-            StudioButton {text:"Apply crop";iconName:"crop";visible:panel.tool==="Crop";enabled:!!panel.pendingCrop;onClicked:panel.applyCrop()}
+            StudioButton {text:"Apply crop";iconName:"crop";visible:panel.tool==="Crop";enabled:panel.cropComposable();onClicked:panel.applyCrop()}
             StudioButton {text:"Ellipse mode";visible:panel.selectedShape>=0&&shapes.get(panel.selectedShape).kind==="Ellipse";onClicked:ellipseModes.open()
                 Menu {id:ellipseModes
                     Repeater {model:["Ellipse","Arc","Pie"];delegate:MenuItem {required property string modelData;text:modelData;onTriggered:panel.change(panel.selectedShape,"ellipseMode",modelData)}}

@@ -189,6 +189,18 @@ unedited box.
 # Folder writer
 # --------------------------------------------------------------------------
 
+def _export_node(n):
+    """Defaults fill for export; ``cropMode`` rides only when "Out" (T8c) —
+    absent means "In", matching save_project's disk form, so design.json
+    stays byte-stable for In and round-trips Out on re-import."""
+    if not isinstance(n, dict):
+        return n
+    n = canonical_node_twins(node_defaults.with_defaults(n))
+    if n.get('cropMode') in (None, '', 'In'):
+        n.pop('cropMode', None)
+    return n
+
+
 def write_folder(folder, title, design, project_dir=None):
     """Write the design as separate source files under ``folder/<project-slug>/``.
 
@@ -204,8 +216,7 @@ def write_folder(folder, title, design, project_dir=None):
         bool(design.get('static_no_js')))
     plan = approval['plan']
     pages = normalize_pages(design)
-    pages = [dict(page, nodes=[canonical_node_twins(node_defaults.with_defaults(n))
-                               if isinstance(n, dict) else n for n in page['nodes']])
+    pages = [dict(page, nodes=[_export_node(n) for n in page['nodes']])
              for page in pages]
     try:
         panel_validation.validate_scene(pages)

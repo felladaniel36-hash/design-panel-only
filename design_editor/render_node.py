@@ -16,7 +16,8 @@ from . import element_behaviour as behaviour
 from . import prototype_actions as proto
 from . import wireframe_handoff as wire
 from .asset_format import svg_icon
-from .render_helpers import _content_id_attr, _template_svg, curved_text_svg, visual_transform
+from .render_helpers import (_content_id_attr, _template_svg, clip_path_style,
+                             curved_text_svg, visual_transform)
 from .vector_geometry import read_vector, is_polygon, polygon_css, svg_path, polygon_points
 
 
@@ -101,9 +102,13 @@ def emit_node(state, obj, ancestors, parent_tag=""):
             style += ';background:transparent'
         else:
             style += f';clip-path:polygon({points})'
-    elif any(number(k) for k in ('clipT','clipR','clipB','clipL')):
-        style += ';clip-path:inset(' + ' '.join(f'{100*number(k):.5f}%' for k in ('clipT','clipR','clipB','clipL')) + ')'
-    elif number('crop'): style += f';clip-path:inset({number("crop")}%)'
+    else:
+        # Step 39 (D4): one shared helper with the stack IR — In inset, Out
+        # ring and legacy crop% can never diverge between the HTML page and
+        # design_ir (polygon-kind nodes are handled by the branch above).
+        clip_value = clip_path_style(obj)
+        if clip_value:
+            style += ';clip-path:' + clip_value
     if number('stroke') and kind not in ('icon','path','polygon'): style += f';border:{number("stroke")}px solid {color("outline", "#202637")}'
     if number('shadow'): style += f';box-shadow:0 {number("shadow")}px {number("shadow")}px #0004'
     if kind == 'text':

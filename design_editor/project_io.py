@@ -594,9 +594,28 @@ def _atomic_write(path, text):
             os.unlink(temp)
 
 
+def _strip_absent_crop_mode(doc):
+    """Step 38c (T8): save-only strip — absent cropMode means "In".
+
+    ``load_project`` keeps its fill (``cropMode`` defaults to "In") so a
+    freshly-loaded document exposes the role from the first append; the
+    disk form stays stable — only ``cropMode: "Out"`` is written.
+    Returns a NEW document (never mutates the input: save callers keep
+    their in-memory form, so load->save->load round-trips compare equal).
+    """
+    out = dict(doc)
+    out['pages'] = [
+        dict(page, nodes=[
+            ({k: v for k, v in node.items() if k != 'cropMode'}
+             if node.get('cropMode') in (None, '', 'In') else node)
+            for node in page.get('nodes', [])])
+        for page in doc.get('pages', [])]
+    return out
+
+
 def save_project(payload, path):
     """Normalize, validate and atomically write a project file. Raises on error."""
-    doc = prepare(payload)
+    doc = _strip_absent_crop_mode(prepare(payload))
     validate(doc, Path(path).parent)
     try:
         text = dumps(doc) + '\n'

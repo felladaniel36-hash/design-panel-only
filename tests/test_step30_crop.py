@@ -315,7 +315,11 @@ def test_crop_press_empty_keeps_existing_selection(win, qml_warnings):
     box = _pending(win)
     assert box, 'empty press with selection must keep the crop gesture'
     btn = _apply_button(win)
-    assert btn is not None and btn.property('enabled') is True
+    # Step 38c (D1): the gesture box is far from the node, so no selected
+    # node would actually crop — Apply is disabled and the status hint posts
+    # (pre-D1 this was an enabled silent no-op).
+    assert btn is not None and btn.property('enabled') is False
+    assert 'no selected object can be cropped' in str(win.property('exportMessage'))
     assert not qml_warnings.messages, qml_warnings.messages
 
 
@@ -352,6 +356,7 @@ def test_crop_hit_switch_source_pins():
     # release gate unchanged
     assert 'else if(tool==="Crop" && activeBox && panel.selectedShape>=0)' in text, \
         'crop release gate was modified (must stay as-is)'
-    # return/escape shortcuts unchanged
-    assert 'sequence:"Return";enabled:panel.toolKeys&&panel.tool==="Crop"&&!!panel.pendingCrop' \
+    # return/escape shortcuts unchanged (Step 38c: the enable flag became
+    # the composable guard — the rest of the line is byte-identical)
+    assert 'sequence:"Return";enabled:panel.toolKeys&&panel.tool==="Crop"&&panel.cropComposable()' \
         in text, 'Return shortcut changed'

@@ -107,6 +107,12 @@ def test_crop_bounds_mirrors_vector_shape_item_clipper():
     # non-clip kinds always full box
     for kind in ('Text', 'Icon', 'Design Section'):
         assert kind in CROP_BOUNDS
+    # Step 38c (T8): Out-mode tokens ride on both sides too — full-box
+    # chrome for Out in crop_bounds.js, the four-strip mask in VSI.
+    assert "node.cropMode === 'Out'" in CROP_BOUNDS
+    assert 'styleData.cropMode==="Out"' in VSI.replace(' ', '')
+    assert 'outStrips' in VSI.replace(' ', '')
+    assert 'stripRects' in VSI.replace(' ', '')
 
 
 def test_vector_shape_item_has_no_zoom_token():

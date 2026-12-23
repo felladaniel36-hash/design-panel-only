@@ -14,6 +14,9 @@ function visibleRect(node, w, h) {
     if (!node) return full
     var kind = node.kind
     if (kind === 'Text' || kind === 'Icon' || kind === 'Design Section') return full
+    // Step 38c (D2): Out keeps the region OUTSIDE the marquee — the extent
+    // (and thus the chrome frame/grips/outline) is the full node box.
+    if (node.cropMode === 'Out') return full
     var crop = Number(node.crop) || 0
     var clipL = Number(node.clipL) || 0
     var clipT = Number(node.clipT) || 0
