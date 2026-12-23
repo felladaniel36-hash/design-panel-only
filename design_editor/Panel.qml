@@ -1207,6 +1207,7 @@ Window {
     property var segmentGesture: null
     function clearSegmentPreview(){segmentPreview=[];segmentArea=null;segmentTrace=[];segmentGesture=null}
     Shortcut { sequence:"Escape";enabled:panel.toolKeys&&panel.tool==="Virtual Segment Delete"&&segmentPointer.pressed;onActivated:{segmentPointer.canceled=true;panel.clearSegmentPreview()} }
+    Shortcut { sequence:"Escape";enabled:panel.toolKeys&&panel.tool==="Eraser"&&(pointer.activeBox||pointer.eraserArmed>=0);onActivated:{pointer.eraserCanceled=true;pointer.activeBox=null} }
     property var penPoints: []
     property var penHover: null
     function addPath(points, closed, source) {
@@ -1922,6 +1923,8 @@ Window {
                     property int textHost:-1
                     property bool marqueeStart:false
                     property var marqueePrior:[]
+                    property int eraserArmed:-1
+                    property bool eraserCanceled:false
                     property int shapeIndex: -1
                     property string shapeMode: ""
                     property var shapeBox: null
@@ -2087,6 +2090,15 @@ Window {
                         } else if(tool==="Zoom") {
                             if(activeBox)panel.zoomToBox(activeBox,false)
                             else {const pt=design.mapToItem(viewport,mouse.x,mouse.y);panel.zoomAt((mouse.modifiers&Qt.AltModifier)?0.8:1.25,pt.x,pt.y)}
+                        } else if(tool==="Eraser") {
+                            // T9 drag-sweep: box over shapes erases every touched root in one
+                            // record; a plain click (<3px, no box) deletes the press-armed hit.
+                            if(!eraserCanceled){
+                                if(moved&&activeBox){
+                                    const hits=design.pickArea(Gesture.rectPolygon(activeBox),true)
+                                    if(hits.length){panel.selection=hits;panel.selectedShape=hits[hits.length-1];panel.erase()}
+                                }else if(eraserArmed>=0){panel.selection=[];panel.selectedShape=eraserArmed;panel.erase()}
+                            }
                         } else if(tool==="Select" && marqueeStart && moved) {
                             const area=panel.freehandPick?samples.concat([[ex,ey]]):activeBox?Gesture.rectPolygon(activeBox):[]
                             let hits=(mouse.modifiers&Qt.ShiftModifier)?marqueePrior.slice():[]
@@ -2096,15 +2108,15 @@ Window {
                             if(shapes.get(panel.selectedShape).kind==="Text") {textPickDelay.target=panel.selectedShape;textPickDelay.restart()}
                             else transformMode=!transformMode
                         }
-                        activeBox=null;marqueeStart=false;panel.guideX=-1;panel.guideY=-1
-                        if(tool!=="Eraser")panel.record(beforeEdit)
+                    activeBox=null;marqueeStart=false;panel.guideX=-1;panel.guideY=-1;eraserArmed=-1;eraserCanceled=false
+                    if(tool!=="Eraser")panel.record(beforeEdit)
                     }
-                    onCanceled: { panel.guideX=-1;panel.guideY=-1; if(isRectangle())panel.cancelRectangle(); activeBox=null;marqueeStart=false; if (panel.tool !== "Eraser" && beforeEdit) panel.restore(JSON.parse(beforeEdit),false) }
+                    onCanceled: { panel.guideX=-1;panel.guideY=-1; if(isRectangle())panel.cancelRectangle(); activeBox=null;marqueeStart=false;eraserArmed=-1;eraserCanceled=false; if (panel.tool !== "Eraser" && beforeEdit) panel.restore(JSON.parse(beforeEdit),false) }
                     onPressed: function(mouse) {
                         if(panel.editingTextUid)panel.finishTextEdit(false)
                         beforeEdit = panel.snapshot()
                         startX = mouse.x / width; startY = mouse.y / height
-                        moved=false; activeBox=null; samples=[[startX,startY]]; moving=[];marqueeStart=false;wasSelected=false;pendingCreate=false
+                        moved=false; activeBox=null; samples=[[startX,startY]]; moving=[];marqueeStart=false;wasSelected=false;pendingCreate=false;eraserArmed=-1;eraserCanceled=false
                         marqueePrior=panel.selectionRoots().slice()
                         const tool=panel.tool
                         if(isRectangle()) {
@@ -2140,7 +2152,7 @@ Window {
                         if (["Select","Eraser"].includes(tool)) {
                             const hits=design.pickHits(mouse.x,mouse.y,tool==="Select"&&!(mouse.modifiers&Qt.ControlModifier))
                             const idx=hits.length?hits[(mouse.modifiers&Qt.AltModifier)?(hits.indexOf(previous)+1)%hits.length:0]:-1
-                            if(tool==="Eraser"){panel.selection=[];panel.selectedShape=idx;panel.erase();return}
+                            if(tool==="Eraser"){panel.selection=[];panel.selectedShape=idx;eraserArmed=idx;eraserCanceled=false;return}
                             if(idx<0){marqueeStart=true;if(!(mouse.modifiers&Qt.ShiftModifier)){panel.selection=[];panel.selectedShape=-1}return}
                             wasSelected=idx===previous; panel.selectedShape=idx
                             if(idx!==previous)transformMode=false
@@ -2207,7 +2219,7 @@ Window {
                         }
                         if(tool==="Text"){if(moved&&textTarget<0)activeBox=Gesture.box(startX,startY,x,y,width,height,false,false);return}
                         if(tool==="Select"&&marqueeStart&&panel.freehandPick){if(samples.length<1200&&moved)samples=samples.concat([[x,y]]);return}
-                        if(["Crop","Zoom"].includes(tool)||(tool==="Select"&&marqueeStart)){if(moved)activeBox=Gesture.box(startX,startY,x,y,width,height,false,false);return}
+                        if(["Crop","Zoom"].includes(tool)||(tool==="Select"&&marqueeStart)||(tool==="Eraser"&&!eraserCanceled)){if(moved)activeBox=Gesture.box(startX,startY,x,y,width,height,false,false);return}
                         if(i<0||["Pen","Eraser","Text"].includes(tool))return
                         if(tool==="Select") {
                             if(!moving.length)return
@@ -2468,6 +2480,59 @@ Window {
                     x: visible ? box.sx*design.width : 0; y: visible ? box.sy*design.height : 0
                     width: visible ? box.sw*design.width : 0; height: visible ? box.sh*design.height : 0
                     color: "#182289ee"; border.color: "#2289ee"
+                }
+                // T8 floating action bar: visible only while a crop target is
+                // pending (AC1 amended — bound to pendingCrop, which the release
+                // gate already requires; a targetless marquee stays a no-op).
+                // Anchored to the live box, clamped inside the viewport.
+                Rectangle {
+                    id: cropActionBar
+                    objectName: "cropActionBar"
+                    visible: !!panel.pendingCrop
+                    z: 1100
+                    radius: 8
+                    color: panelTheme.panel
+                    border.color: panelTheme.button
+                    width: barRow.implicitWidth + 16
+                    height: barRow.implicitHeight + 10
+                    // Swallow presses on the padding so they never fall through
+                    // to the canvas marquee underneath.
+                    MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
+                    Row {
+                        id: barRow
+                        anchors.centerIn: parent
+                        spacing: 4
+                        // Step 38b: the In/Out selector is inserted here (first child).
+                        StudioButton { objectName: "cropBarApply"; text: "Apply Crop"; iconName: "crop"
+                            hint: "Apply the crop box (Return)"; onClicked: panel.applyCrop() }
+                        StudioButton { objectName: "cropBarCancel"; text: "Cancel"; iconName: "close"
+                            hint: "Dismiss the crop box (Esc)"; onClicked: panel.pendingCrop=null }
+                    }
+                    // Preferred above the box; below when the top would clip the
+                    // viewport; otherwise beside (right), clamped — never off-screen.
+                    function anchorBar() {
+                        const box = panel.pendingCrop
+                        if (!box) return [0, 0]
+                        // mapToItem results are not notifiable: touch the view
+                        // transform so x/y re-evaluate on pan/zoom/layout changes.
+                        const view = panel.zoom + panel.panX + panel.panY + (panel.layoutMode ? 1 : 0)
+                        const gap = 8, bw = width, bh = height
+                        const px = box.sx * design.width, py = box.sy * design.height
+                        const pw = box.sw * design.width, ph = box.sh * design.height
+                        const v0 = viewport.mapToItem(parent, 0, 0)
+                        const v1 = viewport.mapToItem(parent, viewport.width, viewport.height)
+                        const minX = Math.max(0, Math.min(v0.x, v1.x)), maxX = Math.min(design.width, Math.max(v0.x, v1.x))
+                        const minY = Math.max(0, Math.min(v0.y, v1.y)), maxY = Math.min(design.height, Math.max(v0.y, v1.y))
+                        let x, y
+                        if (py - bh - gap >= minY) { y = py - bh - gap; x = px + (pw - bw) / 2 }
+                        else if (py + ph + gap + bh <= maxY) { y = py + ph + gap; x = px + (pw - bw) / 2 }
+                        else { x = px + pw + gap; y = py }
+                        x = Math.min(Math.max(x, minX), Math.max(minX, maxX - bw))
+                        y = Math.min(Math.max(y, minY), Math.max(minY, maxY - bh))
+                        return [x, y]
+                    }
+                    x: { const p = anchorBar(); return p[0] }
+                    y: { const p = anchorBar(); return p[1] }
                 }
                 VS.Shape {
                     visible:pointer.pressed&&pointer.marqueeStart&&panel.freehandPick&&pointer.samples.length>1
