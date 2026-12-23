@@ -17,6 +17,25 @@ from design_editor.qt_env import configure_font_dir  # noqa: E402
 configure_font_dir()
 
 
+@pytest.fixture(autouse=True)
+def _reset_crop_stash():
+    """Step 41: pendingCrop/pendingCropStash are sticky across tool switches
+    now — reset them after every test so no test inherits another test's
+    marquee (the old unconditional null in onToolChanged used to do this
+    implicitly between modules)."""
+    yield
+    try:
+        from PySide6.QtGui import QGuiApplication
+        for w in QGuiApplication.allWindows():
+            try:
+                w.setProperty('pendingCrop', None)
+                w.setProperty('pendingCropStash', None)
+            except RuntimeError:
+                pass
+    except Exception:
+        pass
+
+
 @pytest.fixture(scope='session')
 def qapp():
     """One offscreen QGuiApplication for the whole test session."""

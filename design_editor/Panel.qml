@@ -747,6 +747,11 @@ Window {
     property string previousTool:"Shape"
     property bool toolKeys:navigation.visible&&!responsivePreview&&!(panel.activeFocusItem instanceof TextInput)&&!(panel.activeFocusItem instanceof TextEdit)
     property var pendingCrop:null
+    // Step 41 (T12): one-hop stash — leaving Crop with a pending marquee
+    // MOVES it here (before the unconditional null in onToolChanged);
+    // re-entering Crop MOVES it back and consumes the stash, so an already-
+    // applied box can never resurrect on a later Crop re-entry.
+    property var pendingCropStash:null
     // Step 38c (D1): a non-composable crop never silently no-ops — the bar
     // posts a one-line hint on the existing status mechanism instead.
     onPendingCropChanged: { if(pendingCrop && !cropComposable()) exportMessage="Crop: no selected object can be cropped in this mode" }
@@ -1145,7 +1150,7 @@ Window {
     property var rectangleDraft: null
     property int rectangleStage: 0
     property bool rectangleAsPath: false
-    onToolChanged: { if(editingTextUid)finishTextEdit(false);if(tool!=="Select")previousTool=tool;if(tool!=="Shape")manualMergeIds=[]; penPoints=[]; penHover=null; selectedNodes=[]; pendingCrop=null; cancelRectangle(); clearSegmentPreview(); segmentStatus=""; if(tool==="Virtual Segment Delete")design.prewarmSegmentScene();else design.dropSegmentScene() }
+    onToolChanged: { if(editingTextUid)finishTextEdit(false);if(tool!=="Select")previousTool=tool;if(tool!=="Shape")manualMergeIds=[]; penPoints=[]; penHover=null; selectedNodes=[]; if(pendingCrop)pendingCropStash=pendingCrop; pendingCrop=null; if(tool==="Crop"&&pendingCropStash){pendingCrop=pendingCropStash;pendingCropStash=null}; cancelRectangle(); clearSegmentPreview(); segmentStatus=""; if(tool==="Virtual Segment Delete")design.prewarmSegmentScene();else design.dropSegmentScene() }
     function cancelRectangle() { rectangleController.cancel();rectangleDraft=null;rectangleStage=0 }
     Shortcut { sequence:"Escape"; enabled: panel.rectangleStage>0; onActivated: panel.cancelRectangle() }
     function convertIcon(index) {
