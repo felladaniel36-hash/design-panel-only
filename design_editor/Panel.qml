@@ -1300,12 +1300,16 @@ Window {
                             x: node.sx * design.width; y: node.sy * design.height
                             width: node.sw * design.width; height: node.sh * design.height
                             visible: !node.hidden && !node.canvasHidden && node.kind !== "Group"
-                            Rectangle {
+                            VS.Shape {
                                 objectName: "wireframeOutline"
                                 anchors.fill: parent
-                                color: "transparent"
-                                border.color: "#3b82f6"
-                                border.width: 1
+                                VS.ShapePath {
+                                    fillColor: "transparent"
+                                    strokeColor: "#3b82f6"
+                                    strokeWidth: 1
+                                    joinStyle: VS.ShapePath.MiterJoin
+                                    PathSvg { path: "M0 0H" + width + "V" + height + "H0Z" }
+                                }
                             }
                             Rectangle {
                                 objectName: "wireframeLabelChip"
@@ -1425,8 +1429,13 @@ Window {
                             ink:obj.node.tint;weight:obj.node.stroke
                             filledPathData:visible&&assetBackend?assetBackend.filledPath(obj.node.assetSvg):""
                         }
-                        Rectangle {
-                            visible:obj.node.kind==="Design Section";anchors.fill:parent;color:"transparent";border.color:"#a68cff";border.width:1/panel.zoom
+                        VS.Shape {
+                            id:sectionGuide
+                            visible:obj.node.kind==="Design Section";anchors.fill:parent
+                            VS.ShapePath {
+                                fillColor:"transparent";strokeColor:"#a68cff";strokeWidth:1/panel.zoom;joinStyle:VS.ShapePath.MiterJoin
+                                PathSvg { path:"M0 0H"+sectionGuide.width+"V"+sectionGuide.height+"H0Z" }
+                            }
                             Label {anchors.left:parent.left;anchors.top:parent.top;anchors.margins:5;text:obj.node.label;color:"#8d68de";font.bold:true;font.pixelSize:12/panel.zoom}
                         }
                         Rectangle {
@@ -1555,9 +1564,14 @@ Window {
                                 verticalAlignment:canvasText.verticalAlignment;horizontalAlignment:canvasText.horizontalAlignment
                             }
                         }
-                        Rectangle {
-                            anchors.fill:parent;color:"transparent";border.width:1/panel.zoom;border.color:"#dc2626"
+                        VS.Shape {
+                            id:overflowGuide
+                            anchors.fill:parent
                             visible:obj.node.kind==="Text"&&obj.node.paragraphText&&canvasText.contentHeight>canvasText.height+.5
+                            VS.ShapePath {
+                                fillColor:"transparent";strokeColor:"#dc2626";strokeWidth:1/panel.zoom;joinStyle:VS.ShapePath.MiterJoin
+                                PathSvg { path:"M0 0H"+overflowGuide.width+"V"+overflowGuide.height+"H0Z" }
+                            }
                         }
                         Loader {
                             anchors.fill:parent;z:5
@@ -1571,7 +1585,14 @@ Window {
                                 wrapMode:obj.node.autoText?TextEdit.NoWrap:TextEdit.Wrap
                                 horizontalAlignment:canvasText.horizontalAlignment;verticalAlignment:canvasText.verticalAlignment
                                 selectByMouse:true;persistentSelection:true;clip:true
-                                Rectangle {anchors.fill:parent;anchors.margins:-2/panel.zoom;z:-1;color:"transparent";border.color:"#168aff";border.width:1/panel.zoom}
+                                VS.Shape {
+                                    id:haloGuide
+                                    anchors.fill:parent;anchors.margins:-2/panel.zoom;z:-1
+                                    VS.ShapePath {
+                                        fillColor:"transparent";strokeColor:"#168aff";strokeWidth:1/panel.zoom;joinStyle:VS.ShapePath.MiterJoin
+                                        PathSvg { path:"M0 0H"+haloGuide.width+"V"+haloGuide.height+"H0Z" }
+                                    }
+                                }
                                 Component.onCompleted:{
                                     text=obj.node.caption;ready=true;forceActiveFocus()
                                     const start=panel.textCaretStart,end=panel.textCaretEnd
@@ -1598,10 +1619,17 @@ Window {
                         // drawn while the whole shape is visible.
                         readonly property var overlayBox: CropBounds.visibleRect(node, width, height)
                         readonly property bool overlayClipped: overlayBox.l>0 || overlayBox.t>0 || overlayBox.r<width || overlayBox.b<height
-                        Rectangle {
-                            anchors.fill:parent; color:"transparent"
+                        VS.Shape {
+                            id:cornerGuide
+                            anchors.fill:parent
                             visible:!!obj.nodeOverlay && !obj.overlayClipped && obj.node.corner>0 && Vector.canRoundRectangle(obj.style,obj.node.sw*panel.gridSpec.w,obj.node.sh*panel.gridSpec.h)
-                            border.color:panel.showPaper?"#303030":"#aab5c6";border.width:1/panel.zoom
+                            VS.ShapePath {
+                                fillColor:"transparent"
+                                strokeColor:panel.showPaper?"#303030":"#aab5c6"
+                                strokeWidth:1/panel.zoom
+                                joinStyle:VS.ShapePath.MiterJoin
+                                PathSvg { path:"M0 0H"+cornerGuide.width+"V"+cornerGuide.height+"H0Z" }
+                            }
                         }
                         VS.Shape {
                             anchors.fill:parent;visible:!!obj.nodeOverlay
