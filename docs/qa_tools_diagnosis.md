@@ -544,10 +544,45 @@ dependency reordering. No step pushes — commit only.
 
 ---
 
+## Deliverable 5 — B1–B6 closure (Step 35)
+
+All six B-list reports (first catalogued in the Step-25 diagnosis table) are
+closed. Marker style follows R4 above. Added by Step 35 — this section is also
+the consolidated B1–B6 status record (the "README" offer, applied in-repo).
+
+| Item | Status | Step cite |
+|---|---|---|
+| **B1** — vertical-drag text bend renders elliptical, not circular | **RESOLVED (Step 27)** | true-arc math `R=(s²/4+h²)/(2|h|)`, `A` commands in canvas/export/refit |
+| **B2** — shape paint black-fills at zoom-in with selection + Shape tool | **RESOLVED (Steps 33–34)** | `54e35fd` + `a29b7c8` (squashed on origin as `a9546cd` — retest passed) |
+| **B3** — Shape press doesn't select an unselected shape; flipped shapes inert | **RESOLVED (Step 26)** | press hit-switch + flip-aware edit path (Step 26 Fix 1) |
+| **B4** — polygon midpoint grips: per-edge drag, 0.45 clamp | **RESOLVED (Steps 25–26)** | uniform drag + Shape gating (`3c3dd5d`), clamp 0.99 both paths (Step 26 Fix 0) |
+| **B5** — Pen paths bezier-smoothed; nodes carry `curve:50` | **RESOLVED (Step 26)** | `[x,y,0,0]` points + forced `curve:0` (Step 26 Fix 2) |
+| **B6** — crop needs Pick-first (crop press dead without a selection) | **RESOLVED (Step 30)** | `49223cf` "crop tool works" (squash of `034f49a`) |
+
+One-line root causes:
+
+- **B2:** an alpha-0 `QQuickRectangle` fill (`color:"transparent"` guide
+  Rectangles) renders **opaque black on the QA GPU in device-size windows** —
+  offscreen/software renders alpha-0 correctly, so it was GPU-only and no
+  probe here could reproduce it. Every guide is now a stroke-only `VS.Shape`
+  (Steps 33–34), the last alpha-0 item anywhere (`previewLayer`) is an
+  `Item` (Step 35a), and a repo-wide grep bans the class.
+- **B6:** the **crop press had no hit-switch** — a Crop drag only resolved a
+  target when `selectedShape` was already set (Pick-first), so pressing over
+  a shape with nothing selected did nothing; Step 30 hit-tests the press with
+  the B3 bbox loop and switches the target *before* the drag begins.
+
+---
+
 ## Open items
 
 1. **R4** — RESOLVED Step 21 (dark-fill data + stale pre-crop chrome; single-source
    chrome fix + zoom-invariance regression).
 2. **R10** — RESOLVED Step 21 (crop frame default + single-source outline/grips;
    parity tests fail pre-fix).
-3. Push is impossible from this sandbox (no credentials) — every step commits only.
+3. **B2** — RESOLVED Steps 33–34 (alpha-0 `QQuickRectangle` guide fill → GPU
+   black in device-size window; guides now stroke-only Shapes; `a9546cd`
+   retest passed).
+4. **B6** — RESOLVED Step 30 (crop press had no hit-switch; the press now
+   resolves the target before the drag).
+5. Push is impossible from this sandbox (no credentials) — every step commits only.

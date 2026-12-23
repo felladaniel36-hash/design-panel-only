@@ -5,12 +5,12 @@ retest steps from that step's report, pass criteria, and the fixing commit.
 The phase runs commit-only (never pushed). Run the battery first; retest only
 on a green battery.
 
-## Battery (expected counts: 345 / 70 / silent / 124)
+## Battery (expected counts: 389 / 71 / silent / 124)
 
 ```bash
 python -m pyflakes design_editor tests scripts     # expect: silent, exit 0
-python -m pytest tests/                            # expect: 345 passed
-node --test tests/js/                              # expect: 70 pass, 0 fail
+python -m pytest tests/                            # expect: 389 passed
+node --test tests/js/                              # expect: 71 pass, 0 fail
 timeout 10 env QT_QPA_PLATFORM=offscreen ./start.sh > /tmp/start.log 2>&1; echo $?
                                                    # expect: 124, no QML errors/warnings in /tmp/start.log
 git diff --stat && git status --short              # expect: in-scope files only, no golden/fixture changes
@@ -416,3 +416,67 @@ git diff --stat && git status --short              # expect: in-scope files only
   curved-text structural tests green unchanged; render golden regenerated
   deliberately (8 keys, OLD→NEW table in the Step-27 report; export
   hashes byte-identical); battery 367 / 71 / silent / 124.
+
+## Step 30 — B6 crop: press-resolved target (no Pick-first)
+
+- **Fixed in:** `49223cf` "crop tool works" (Step 30, tools phase; squash of
+  `034f49a`).
+- **What was fixed:** a Crop press now hit-tests the cursor topmost with the
+  **same bbox loop as the B3 Shape hit-switch** (locked/hidden skipped,
+  Design-Section near-edge rule) and switches `selectedShape`/`selection`
+  to it **before** the drag begins — you crop what you press over, with no
+  Pick round-trip. The release gate and Return shortcut are byte-unchanged.
+- **Retest:**
+  1. **Crop without Pick-first:** nothing selected (or something else
+     selected), Crop tool → drag a box over shape A → release: `pendingCrop`
+     set, frame follows the box, Apply enables, Return applies; pixels clip
+     (outside → 0, inside kept).
+  2. **Pick-first regression:** press over shape B while shape A was
+     selected → the target switches to B and crops B; press on empty canvas
+     → the existing selection is **kept** (never cleared); the classic
+     Pick-then-crop workflow still behaves exactly as before.
+  3. **Documented gap — targetless press:** press on empty canvas with **no**
+     selection → stays targetless: no frame, no Apply, non-crashing, no
+     dangling state (the release gate passes; the frame simply never
+     appears). Pick a shape (Pick tool, or press over one) to target again.
+- **Pass criteria:** crop works directly from a press (no Pick-first); press
+  switches / keeps selection correctly; targetless press = documented gap
+  (non-crashing, clean recovery); `test_step30_crop.py` (5: target
+  resolution, press-on-other-shape switch, press-on-empty keep, targetless
+  non-crash, source pins for the hit-switch + unchanged release gate) green;
+  battery 379 / 71 / silent / 124; goldens/fixtures untouched.
+
+## Steps 33–34 — B2 closure: alpha-0 guide Rectangles → stroke-only Shapes
+
+- **Fixed in:** `54e35fd` (Step 33, four guide sites) + `a29b7c8` (Step 34,
+  fifth site `wireframeOutline`); squashed on origin as `a9546cd` —
+  **retest passed on `a9546cd`**. (Step 35a then removed the last alpha-0
+  item anywhere — the `previewLayer` flow-preview delegate — and pins the
+  class ban repo-wide.)
+- **What was fixed:** the black painter was an **alpha-0-fill
+  `QQuickRectangle`** (the corner-edit guide plus four sibling guides:
+  `color:"transparent"` + border) rendering **opaque black on the QA GPU**
+  in device-size windows (offscreen/software renders alpha-0 correctly —
+  that is why no probe here ever reproduced it). Every guide is now a
+  stroke-only `VS.Shape` (`fillColor:"transparent"` — the primitive that
+  GPU renders clean) with byte-identical gates, unchanged colours and
+  device-constant 1 px strokes.
+- **Retest:**
+  1. **No black:** Rectangle, fill None, curved corners (`corner > 0`) →
+     Shape tool + selected → zoom **200 %–1500 %** over the shape → **no
+     black rectangle**, at any zoom in the window.
+  2. **Guides render:** corner-edit guide (thin dark rect tracing the bbox
+     at the rounded path), text-overflow red box, text-edit blue halo,
+     Design Section lavender outline — all draw where they always did.
+  3. **Wireframe toggle:** Wireframe mode on → blue node outlines + labels
+     render (fifth site, unscaled 1 px stroke); off → gone.
+  4. **State-A deselect sanity:** the fill-None body stays clean; deselect →
+     all Shape-tool chrome clears (nothing in the guide block survives
+     deselection).
+- **Pass criteria:** no black at 200 %–1500 % with Shape + selected +
+  `corner>0`; the four guides + wireframe outline render; deselect clears
+  chrome; `tests/test_step33_guides.py` (11: absolute alpha-0 class ban
+  sweep over all `design_editor/*.qml`, gate matrix, value pins for all
+  five guides at z1/z6/z15, previewLayer Item check, no QML warnings) green;
+  battery 389 / 71 / silent / 124; goldens untouched;
+  **`a9546cd` retest passed**.

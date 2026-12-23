@@ -25,11 +25,17 @@ four guides at z1/z6/z15; no QML warnings.
 The fifth transparent+border Rectangle (``wireframeOutline``,
 ``color: "transparent"`` with a space, unscaled ``border.width:1``,
 invisible in the black state per Step-32) was outside Step 33's
-four-site scope; Step 34 converted it too, completing the class —
-same stroke-only pattern with ``strokeWidth:1`` kept unscaled
+four-site scope; Step 34 converted it too, completing the guide class
+— same stroke-only pattern with ``strokeWidth:1`` kept unscaled
 (byte-equivalent; the /zoom question is separate), gated by
-``panel.wireframeMode``. The both-spacings grep now pins ZERO
-alpha-0+border Rectangle pairs in Panel.qml.
+``panel.wireframeMode``. Step 35 converted the last alpha-0 instance
+anywhere (``previewLayer``, the flow-preview delegate: Rectangle →
+Item, ``color: "transparent"`` dropped) and the pin is now an
+absolute class ban: a sweep over ALL ``design_editor/*.qml`` asserts
+zero ``color`` + ``"transparent"`` (any spacing) and zero alpha-0
+literals (``#00000000``, ``rgba(0,0,0,0)``) assigned to item color
+properties — ShapePath ``fillColor:"transparent"`` (the proven-safe
+B2 primitive) and GradientStop fallbacks stay allowed.
 
 Run with ``QT_QPA_PLATFORM=offscreen pytest`` (set here too).
 """
@@ -95,15 +101,29 @@ def test_four_sites_are_stroke_only_shapes():
         not in PANEL
 
 
-def test_zero_alpha0_pairs_any_spacing():
-    """Step 34: the class is fully gone — zero pairs, both spacings."""
-    pat = re.compile(r'Rectangle\s*\{[^}]*color:\s*"transparent"[^}]*border\.',
-                     re.S)
-    m = pat.search(PANEL)
-    assert m is None, (
-        'alpha-0-fill Rectangle+border pair remains at line '
-        f'{PANEL[:m.start()].count(chr(10)) + 1} '
-        f'(block: {m.group(0)[:120]!r})')
+def test_no_alpha0_item_colors_anywhere():
+    """Step 35 absolute class ban: zero alpha-0 item fills, all QML files.
+
+    Catches any spacing of ``color`` + ``"transparent"`` plus the
+    alpha-0 literals ``#00000000`` / ``rgba(0,0,0,0)`` assigned to a
+    color property. ShapePath ``fillColor:"transparent"`` (the
+    proven-safe B2 primitive, capital C) and GradientStop/JS-fallback
+    literals are not item color assignments and stay allowed.
+    """
+    pats = (
+        (re.compile(r'color\s*:\s*"transparent"'), 'color+"transparent"'),
+        (re.compile(r'color\s*:\s*"#00000000"'), 'color+#00000000'),
+        (re.compile(r'color\s*:\s*rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*\)'),
+         'color+rgba(0,0,0,0)'),
+    )
+    offenders = []
+    for f in sorted((ROOT / 'design_editor').glob('*.qml')):
+        text = f.read_text()
+        for pat, label in pats:
+            for m in pat.finditer(text):
+                line = text[:m.start()].count('\n') + 1
+                offenders.append(f'{f.name}:{line} {label}')
+    assert not offenders, 'alpha-0 item color(s): ' + '; '.join(offenders)
 
 
 # --------------------------------------------------------------- behavioral
@@ -451,6 +471,46 @@ def test_wireframe_guide_gate_and_value_pins(win):
     _pump(4)
     assert not _find_guides(win, '#ff3b82f6'), \
         'wireframe outline must be absent after toggling off'
+
+
+def test_preview_layer_is_no_longer_a_rectangle(win):
+    """Step 35: responsive-preview delegate is an Item, not a QQuickRectangle."""
+    if not _nodes(win):
+        assert _spawn(win, 'Rectangle', 300, 240) == 1, 'spawn failed'
+    win.setProperty('responsivePreview', True)
+    _pump(8)
+    try:
+        fp = None
+        for o in _walk(win.contentItem()):
+            try:
+                if 'Flickable' in o.metaObject().className() \
+                        and o.isVisible() and o.property('ratio') is not None:
+                    fp = o
+                    break
+            except RuntimeError:
+                continue
+        assert fp is not None, 'flow-preview Flickable not visible'
+        # Flickable reparents its QML children into contentItem
+        pool = list(fp.childItems())
+        content = fp.property('contentItem')
+        if content is not None:
+            try:
+                pool += content.childItems()
+            except RuntimeError:
+                pass
+        cols = [c for c in pool if 'Column' in c.metaObject().className()]
+        assert cols, 'flow Column missing'
+        # Repeater reparents delegates to the Column: its children ARE
+        # the previewLayer items.
+        delegates = [d for c in cols for d in c.childItems()]
+        assert delegates, 'preview delegates missing'
+        for d in delegates:
+            cn = d.metaObject().className()
+            assert 'QQuickRectangle' not in cn, \
+                f'previewLayer still a Rectangle: {cn}'
+    finally:
+        win.setProperty('responsivePreview', False)
+        _pump(4)
 
 
 def test_no_qml_warnings_during_scenario(win, qml_warnings):

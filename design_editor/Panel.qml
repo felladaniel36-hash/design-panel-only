@@ -2740,12 +2740,11 @@ Window {
                     spacing: 8 * flowPreview.ratio
                     Repeater {
                         model: panel.responsivePreview ? panel.orderedObjects().filter(function(o){return o.kind!=="Design Section"&&o.kind!=="Group"&&!o.hidden}) : []
-                        delegate: Rectangle {
+                        delegate: Item {
                             id:previewLayer
                             required property var modelData
                             width: flow.width
                             height: Math.max(4, modelData.sh * panel.gridSpec.h) * flowPreview.ratio
-                            color: "transparent"
                             rotation: modelData.angle
                             transform:[Matrix4x4 {matrix:Qt.matrix4x4(1,Math.tan(modelData.skew*Math.PI/180),0,0,Math.tan(modelData.skewY*Math.PI/180),1,0,0,0,0,1,0,0,0,0,1)},
                                 Scale {origin.x:previewLayer.width/2;origin.y:previewLayer.height/2;xScale:modelData.flipX?-1:1;yScale:modelData.flipY?-1:1}]
