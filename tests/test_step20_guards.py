@@ -22,8 +22,10 @@ def test_pen_preview_consumes_angle_snap():
     assert 'hoverEnabled: panel.tool==="Pen"' in PANEL
 
 
-def test_polygon_sides_control_is_a_recorded_spinbox():
-    assert 'kind==="Polygon";from:3;to:24' in PANEL
+def test_polygon_sides_control_is_a_recorded_menu():
+    """Step 42 (spec T5): the SpinBox form was replaced by a side-count
+    menu; the recorded-change behavior path below stays pinned as-is."""
+    assert 'objectName:"polygonSidesMenu"' in PANEL
     assert 'panel.change(panel.selectedShape,"sides"' in PANEL
 
 

@@ -740,6 +740,10 @@ Window {
     property string tool: "Select"
     property var pickPivot: null
     property int pickRevision: 0
+    // Step 42 (T5): ListModel.setProperty does not re-run get()-based text
+    // bindings — the side-count button bumps this after each menu pick so
+    // its label refreshes (same revision-counter pattern as pickRevision).
+    property int polygonSidesTick: 0
     onSelectedShapeChanged: { if (!handleDrag.active) pickPivot=null; pickRevision++; syncBehaviour(); livePreviewTimer.restart() }
     onSelectionChanged: { if (!handleDrag.active) pickPivot=null; pickRevision++; livePreviewTimer.restart() }
     onActivePageChanged: livePreviewTimer.restart()
@@ -3323,7 +3327,18 @@ Window {
             }
             SpinBox {visible:panel.selectedShape>=0&&shapes.get(panel.selectedShape).kind==="Ellipse"&&shapes.get(panel.selectedShape).ellipseMode!=="Ellipse";from:0;to:359;editable:true;value:visible?shapes.get(panel.selectedShape).arcStart:0;Accessible.name:"Arc start angle";onValueModified:panel.change(panel.selectedShape,"arcStart",value)}
             SpinBox {visible:panel.selectedShape>=0&&shapes.get(panel.selectedShape).kind==="Ellipse"&&shapes.get(panel.selectedShape).ellipseMode!=="Ellipse";from:-359;to:359;editable:true;value:visible?shapes.get(panel.selectedShape).arcSweep:90;Accessible.name:"Arc sweep angle";onValueModified:panel.change(panel.selectedShape,"arcSweep",value)}
-            SpinBox {visible:panel.selectedShape>=0&&shapes.get(panel.selectedShape).kind==="Polygon";from:3;to:24;editable:true;value:visible?shapes.get(panel.selectedShape).sides:5;Accessible.name:"Polygon sides";onValueModified:panel.change(panel.selectedShape,"sides",value)}
+            StudioButton {text:"Sides: "+(panel.polygonSidesTick,panel.selectedShape>=0?shapes.get(panel.selectedShape).sides:5);endIconName:"chevron-down";objectName:"polygonSidesButton";Accessible.name:"Polygon sides";visible:panel.selectedShape>=0&&shapes.get(panel.selectedShape).kind==="Polygon";onClicked:polygonSides.open()
+                Menu {id:polygonSides;objectName:"polygonSidesMenu"
+                    Instantiator {
+                        model:[3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24]
+                        // implicitHeight: 22 entries must fit the 800px window
+                        // without scrolling (40px defaults overflow by 80px).
+                        delegate:MenuItem {required property real modelData;objectName:"polygonSide"+modelData;text:String(modelData);implicitHeight:32;onTriggered:{panel.change(panel.selectedShape,"sides",modelData);panel.polygonSidesTick++}}
+                        onObjectAdded:function(index,item){polygonSides.insertItem(index,item)}
+                        onObjectRemoved:function(index,item){polygonSides.removeItem(item)}
+                    }
+                }
+            }
             StudioButton {
                 text:"Straighten";hint:"Reset the selected text to a straight baseline"
                 visible:panel.tool==="Shape"&&panel.selectedShape>=0&&shapes.get(panel.selectedShape).kind==="Text"
