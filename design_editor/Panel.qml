@@ -1332,6 +1332,9 @@ Window {
     property real zoom: 1
     property real panX: 0
     property real panY: 0
+    // Step 43 (T11): sticky Zoom click mode — default In (×1.25 at cursor).
+    // A tool option, not gesture state: it persists across tool switches.
+    property bool zoomModeIn:true
     function clampPagePan() {
         const bounds=Drawing.screen(viewport.width,viewport.height,layoutMode,contentHeightPx,frameWidth,deviceHeight)
         const minimum=Math.min(0,viewport.height-(bounds.y+bounds.h)*zoom-20)
@@ -2172,8 +2175,20 @@ Window {
                         } else if(tool==="Crop" && activeBox && panel.selectedShape>=0) {
                             panel.pendingCrop=Object.assign({},activeBox,{mode:"In"})
                         } else if(tool==="Zoom") {
-                            if(activeBox)panel.zoomToBox(activeBox,false)
-                            else {const pt=design.mapToItem(viewport,mouse.x,mouse.y);panel.zoomAt((mouse.modifiers&Qt.AltModifier)?0.8:1.25,pt.x,pt.y)}
+                            if(activeBox){
+                                // T11 out mode: fixed step anchored at the viewport
+                                // center — the box carries no size information
+                                // (owner ruling); the canvas stays centered.
+                                if(panel.zoomModeIn)panel.zoomToBox(activeBox,false)
+                                else panel.zoomAt(0.8,viewport.width/2,viewport.height/2)
+                            }
+                            else {
+                                const pt=design.mapToItem(viewport,mouse.x,mouse.y)
+                                const alt=!!(mouse.modifiers&Qt.AltModifier)
+                                // Click factor = opposite of the active mode for Alt;
+                                // default In without Alt is byte-current ×1.25.
+                                panel.zoomAt(panel.zoomModeIn?(alt?0.8:1.25):(alt?1.25:0.8),pt.x,pt.y)
+                            }
                         } else if(tool==="Eraser") {
                             // T9 drag-sweep: box over shapes erases every touched root in one
                             // record; a plain click (<3px, no box) deletes the press-armed hit.
@@ -2563,7 +2578,7 @@ Window {
                 MouseArea {
                     anchors.fill:parent; acceptedButtons:Qt.RightButton
                     enabled:navigation.visible&&panel.tool==="Zoom"&&!panel.responsivePreview
-                    onClicked:function(m){const p=mapToItem(viewport,m.x,m.y);panel.zoomAt(.8,p.x,p.y)}
+                    onClicked:function(m){const p=mapToItem(viewport,m.x,m.y);panel.zoomAt(panel.zoomModeIn?0.8:1.25,p.x,p.y)}
                 }
                 Rectangle {
                     objectName:"crop-frame"
@@ -3319,6 +3334,10 @@ Window {
                 onClicked:{const i=panel.selectedShape,before=panel.snapshot();shapes.set(i,{padding:0,autoText:true,paragraphText:false});panel.fitPointText(i);panel.record(before)} }
             StudioButton {text:panel.freehandPick?"Lasso pick":"Box pick";iconName:panel.freehandPick?"lasso":"frame";hint:"Switch between rectangular and freehand selection";visible:panel.tool==="Select";onClicked:panel.pickMode(!panel.freehandPick)}
             StudioButton {text:"Apply crop";iconName:"crop";visible:panel.tool==="Crop";enabled:panel.cropComposable();onClicked:panel.applyCrop()}
+            Row {visible:panel.tool==="Zoom";spacing:2
+                StudioButton {objectName:"zoomInMode";iconName:"plus";hint:"Zoom in on click";active:panel.zoomModeIn;onClicked:panel.zoomModeIn=true}
+                StudioButton {objectName:"zoomOutMode";iconName:"minus";hint:"Zoom out on click";active:!panel.zoomModeIn;onClicked:panel.zoomModeIn=false}
+            }
             StudioButton {text:"Ellipse mode";visible:panel.selectedShape>=0&&shapes.get(panel.selectedShape).kind==="Ellipse";onClicked:ellipseModes.open()
                 Menu {id:ellipseModes
                     Repeater {model:["Ellipse","Arc","Pie"];delegate:MenuItem {required property string modelData;text:modelData;onTriggered:panel.change(panel.selectedShape,"ellipseMode",modelData)}}
